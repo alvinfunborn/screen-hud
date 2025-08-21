@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::api::emitter;
 use crate::{config, monitor::{MonitorInfo, screen_shot}};
 
 use once_cell::sync::Lazy;
@@ -92,11 +93,8 @@ fn cal(hud: String, monitor: MonitorInfo) {
             if let Some(result) = crate::plugin::call_on_screenshot(&hud, &image) {
                 match result {
                     Ok(value) => {
-                        if let Ok(app) = crate::app::AppState::get_global() {
-                            let win_name = format!("overlay_{}_{}", hud, monitor.id);
-                            if let Some(win) = app.handle.get_webview_window(&win_name) {
-                                let _ = win.emit("message", value);
-                            }
+                        if let Ok(value_str) = serde_json::to_string(&value) {
+                            emitter::emit_message_to_overlay(&hud, monitor.id as usize, &value_str);
                         }
                     }
                     Err(e) => { error!("[cal] plugin on_screenshot error: {}", e); }

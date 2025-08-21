@@ -1,9 +1,30 @@
 {
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "Capability for the main window and overlay window",
-  "windows": ["main", "overlay"],
-  "permissions": [
-    "core:default"
-  ]
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "default",
+	"description": "Capability for the main window and overlay window",
+	"windows": ["*"],
+	"permissions": [
+		"core:default",
+		"opener:default",
+		"core:event:default",
+		"core:window:default",
+		"core:window:allow-create",
+		"core:window:allow-show",
+		"core:window:allow-minimize",
+		"core:window:allow-maximize",
+		"core:window:allow-unmaximize",
+		"core:window:allow-toggle-maximize",
+		"core:window:allow-close",
+		"core:window:allow-set-position",
+		"core:window:allow-set-size",
+		"core:window:allow-set-background-color",
+		"core:window:allow-set-decorations",
+		"core:window:allow-set-always-on-top",
+		"core:window:allow-set-skip-taskbar",
+		"core:webview:default",
+		"core:webview:allow-create-webview-window",
+		"core:webview:allow-webview-show",
+		"core:webview:allow-webview-hide",
+		"core:webview:allow-set-webview-background-color"
+	]
 }

@@ -35,11 +35,14 @@ pub fn create_overlay_window(
 
     let width = monitor.width as f64 / monitor.scale_factor;
     let height = monitor.height as f64 / monitor.scale_factor;
+    // 使用完整的 monitor 尺寸，确保全屏显示
+    let window_width = monitor.width as f64;
+    let window_height = monitor.height as f64;
     let position_x = monitor.x;
     let position_y = monitor.y;
     info!(
-        "[create_overlay_window] Calculated dimensions: position({}, {}), size({}x{})",
-        position_x, position_y, width, height
+        "[create_overlay_window] Calculated dimensions: position({}, {}), size({}x{}), scale_factor: {}",
+        position_x, position_y, window_width, window_height, monitor.scale_factor
     );
     
     info!("[create_overlay_window] Building window...");
@@ -52,10 +55,10 @@ pub fn create_overlay_window(
     let app_state = AppState::get_global().unwrap();
     let handle = app_state.handle.clone();
     
-    // 必须有插件 HTML，否则弹出提示并结束，避免窗口卡死
-    let initial_url = if let Some(url) = resolve_plugin_html_url(hud) {
-        info!("[create_overlay_window] Using external plugin HTML: {}", url);
-        tauri::WebviewUrl::External(url)
+    // 先解析插件 URL（外部页面，用户可自定义）
+    let plugin_url = if let Some(u) = resolve_plugin_html_url(hud) {
+        info!("[create_overlay_window] Using external plugin HTML: {}", u);
+        u
     } else {
         warn!("[create_overlay_window] Plugin HTML not found for '{}', abort creating overlay", hud);
         if let Ok(app) = AppState::get_global() {
@@ -65,106 +68,121 @@ pub fn create_overlay_window(
         return;
     };
 
+    // 构建时使用应用内简单页面，避免外部依赖和 feature 限制
+    let initial_url = tauri::WebviewUrl::External("about:blank".parse().unwrap());
+
     info!("[create_overlay_window] Creating WebviewWindowBuilder with URL: {:?}", initial_url);
-    
-    let window_builder = tauri::WebviewWindowBuilder::new(
-        &handle,
-        &window_name,
-        initial_url,
-    )
-    .title(&window_name)
-    .transparent(true)
-    .decorations(false)
-    .shadow(false)
-    .resizable(false)
-    .inner_size(width, height)
-    .focused(false)
-    .skip_taskbar(true)
-    .always_on_top(true)
-    .visible(false); // 先创建为不可见，避免创建过程中的闪烁和卡死
-    
-    info!("[create_overlay_window] WebviewWindowBuilder configured, calling build()...");
-    
-    let window = window_builder.build();
-    
-    info!("[create_overlay_window] build() call completed, checking result...");
 
-    if let Err(e) = &window {
-        error!("[create_overlay_window] create overlay window failed: {}", e);
-        panic!(
-            "[create_overlay_window] create overlay window failed: {}",
-            e
-        );
-    }
-    
-    let window = window.unwrap();
-    info!("[create_overlay_window] Window created successfully");
+    let handle_cloned = handle.clone();
+    let window_name_cloned = window_name.clone();
+    let plugin_url_cloned = plugin_url.clone();
 
-    // 设置窗口可见性
-    info!("[create_overlay_window] Setting window visible...");
-    if let Err(e) = window.show() {
-        warn!("[create_overlay_window] Failed to show window: {}", e);
-    } else {
-        info!("[create_overlay_window] Window shown successfully");
-    }
+    info!("[create_overlay_window] Dispatch build to main thread...");
+    let _ = handle.run_on_main_thread(move || {
+        info!("[create_overlay_window][main] getting pre-defined overlay window...");
+        let window = match handle_cloned.get_webview_window("overlay_template") {
+            Some(w) => w,
+            None => { error!("[create_overlay_window][main] overlay_template window not found"); return; }
+        };
+ 
+        info!("[create_overlay_window][main] Window created successfully");
+ 
+         // 设置窗口属性
+         if let Err(e) = window.set_size(tauri::PhysicalSize::new(window_width, window_height)) { 
+             warn!("[create_overlay_window][main] set_size failed: {}", e); 
+         }
+         if let Err(e) = window.set_position(tauri::PhysicalPosition::new(position_x, position_y)) { 
+             warn!("[create_overlay_window][main] set_position failed: {}", e); 
+         }
+         info!("[create_overlay_window][main] Window size set to {}x{}, position set to ({}, {})", 
+             window_width, window_height, position_x, position_y);
+         if let Err(e) = window.set_title(&window_name_cloned) { 
+             warn!("[create_overlay_window][main] set_title failed: {}", e); 
+         }
+ 
+         // 显示窗口
+         if let Err(e) = window.show() { 
+             warn!("[create_overlay_window][main] Failed to show window: {}", e); 
+         } else {
+             info!("[create_overlay_window][main] Window shown successfully");
+         }
+ 
+         // 延迟导航到插件页面，确保窗口完全加载
+         let window_cloned = window.clone();
+         let plugin_url_cloned_for_nav = plugin_url_cloned.clone();
+         std::thread::spawn(move || {
+             std::thread::sleep(std::time::Duration::from_millis(500));
+             info!("[create_overlay_window][nav] Attempting to navigate to: {}", plugin_url_cloned_for_nav);
+             info!("[create_overlay_window][nav] Current window URL before navigation: {:?}", window_cloned.url());
+             match window_cloned.navigate(plugin_url_cloned_for_nav.clone()) {
+                 Ok(_) => info!("[create_overlay_window][nav] navigate to plugin url ok: {}", plugin_url_cloned_for_nav),
+                 Err(e) => warn!("[create_overlay_window][nav] navigate failed: {}", e),
+             }
+             // 等待一下再检查导航后的状态
+             std::thread::sleep(std::time::Duration::from_millis(100));
+             info!("[create_overlay_window][nav] Window URL after navigation: {:?}", window_cloned.url());
+         });
+ 
+         // 在 debug 模式下打开 devtools
+         if log::max_level() == log::LevelFilter::Debug {
+             let _ = window.open_devtools();
+             info!("[create_overlay_window][main] Devtools opened (debug mode)");
+         }
+ 
+         OverlayState::set_window(window_name_cloned.clone(), window.clone());
+         info!("[create_overlay_window][main] Window stored in OverlayState");
+     });
 
-    if log::max_level() == log::LevelFilter::Debug {
-        let _ = window.open_devtools();
-    }
-    
-    OverlayState::set_window(window_name.clone(), window.clone());
-    info!("[create_overlay_window] Window stored in OverlayState");
+    info!("[create_overlay_window] build dispatched to main thread, function return");
 
-    info!("[create_overlay_window] Setting window position to ({}, {})", position_x, position_y);
-    if let Err(e) = window.set_position(tauri::PhysicalPosition::new(position_x, position_y)) {
-        error!("[create_overlay_window] set position failed: {}", e);
-    } else {
-        info!("[create_overlay_window] Window position set successfully");
-    }
     // 确保窗口位置正确
     info!("[create_overlay_window] Getting window handle...");
-    match window.hwnd() {
-        Ok(hwnd) => {
-            let hwnd_raw = hwnd.0;
-            info!("[create_overlay_window] Window handle obtained: {:?}", hwnd_raw);
-            
-            const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
-            const DWMWCP_DONOTROUND: u32 = 1;
-            let preference: u32 = DWMWCP_DONOTROUND;
-            unsafe {
-                // 去掉 Windows 11 圆角
-                let _ = DwmSetWindowAttribute(
-                    HWND(hwnd_raw as *mut _),
-                    DWMWA_WINDOW_CORNER_PREFERENCE,
-                    &preference as *const _ as _,
-                    std::mem::size_of_val(&preference) as u32,
-                );
-                info!("[create_overlay_window] Setting transparent style and topmost...");
-                set_window_transparent_style(&window, hwnd_raw as i64);
-                // 通过“先取消再设置顶置 + 显示”确保位于任务栏之上
-                let _ = SetWindowPos(
-                    HWND(hwnd_raw as *mut _),
-                    Some(HWND(HWND_NOTOPMOST.0)),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-                let _ = SetWindowPos(
-                    HWND(hwnd_raw as *mut _),
-                    Some(HWND(HWND_TOPMOST.0)),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                );
+    if let Some(window) = OverlayState::get_window(&window_name) {
+        match window.hwnd() {
+            Ok(hwnd) => {
+                let hwnd_raw = hwnd.0;
+                info!("[create_overlay_window] Window handle obtained: {:?}", hwnd_raw);
+                
+                const DWMWA_WINDOW_CORNER_PREFERENCE: DWMWINDOWATTRIBUTE = DWMWINDOWATTRIBUTE(33);
+                const DWMWCP_DONOTROUND: u32 = 1;
+                let preference: u32 = DWMWCP_DONOTROUND;
+                unsafe {
+                    // 去掉 Windows 11 圆角
+                    let _ = DwmSetWindowAttribute(
+                        HWND(hwnd_raw as *mut _),
+                        DWMWA_WINDOW_CORNER_PREFERENCE,
+                        &preference as *const _ as _,
+                        std::mem::size_of_val(&preference) as u32,
+                    );
+                    info!("[create_overlay_window] Setting transparent style and topmost...");
+                    set_window_transparent_style(&window, hwnd_raw as i64);
+                    // 通过“先取消再设置顶置 + 显示”确保位于任务栏之上
+                    let _ = SetWindowPos(
+                        HWND(hwnd_raw as *mut _),
+                        Some(HWND(HWND_NOTOPMOST.0)),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                    let _ = SetWindowPos(
+                        HWND(hwnd_raw as *mut _),
+                        Some(HWND(HWND_TOPMOST.0)),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                    );
+                }
+            }
+            Err(e) => {
+                error!("[create_overlay_window] Failed to get hwnd: {:?}", e);
             }
         }
-        Err(e) => {
-            error!("[create_overlay_window] Failed to get window handle: {:?}", e);
-        }
+    } else {
+        warn!("[create_overlay_window] Window not found in OverlayState: {}", window_name);
     }
     
     info!("[create_overlay_window] Overlay window creation completed");

@@ -18,6 +18,20 @@
         "title": "screen-hud",
         "width": 700,
         "height": 400
+      },
+      {
+        "label": "overlay_template",
+        "fullscreen": false,
+        "resizable": false,
+        "decorations": false,
+        "title": "Overlay",
+        "width": 100,
+        "height": 100,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "url": "overlay.html"
       }
     ]
   },

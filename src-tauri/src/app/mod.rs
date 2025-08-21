@@ -30,20 +30,7 @@ pub fn run() {
     // Initialize logger
     let log_level = cfg.system.as_ref().and_then(|s| s.log_level.clone()).unwrap_or_else(|| LOG_LEVEL.to_string());
     let _ = logger::init_logger(log_level);
-    // 尝试减少 WebView2 后台节流与遮挡检测带来的计时器阻塞（保守子集）
-    std::env::set_var(
-        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
-        "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion",
-    );
-    
-    // 设置 WebView2 用户数据目录，避免权限问题
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            let user_data_dir = exe_dir.join("webview2_data");
-            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", user_data_dir.to_string_lossy().to_string());
-            info!("WebView2 user data folder set to: {}", user_data_dir.display());
-        }
-    }
+    // 让 Tauri/WebView2 使用默认配置，避免多 WebView 窗口时环境变量互相干扰
 
     // Initialize COM
     unsafe {

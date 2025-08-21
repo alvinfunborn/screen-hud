@@ -24,9 +24,9 @@ pub fn call_on_screenshot(hud: &str, image: &Image) -> Option<anyhow::Result<Val
     });
     let elapsed = t0.elapsed();
     match &ret {
-        Ok(_) => {
+        Ok(result) => {
             let ms = elapsed.as_millis();
-            if ms > 500 { info!("[plugin] call_on_screenshot slow: {} ({} ms, {}x{})", hud, ms, image.width, image.height); }
+            info!("[plugin] call_on_screenshot: {} ({} ms, {}x{}) {}", hud, ms, image.width, image.height, result);
         }
         Err(e) => error!("[plugin] call_on_screenshot failed: {} ({})", hud, e),
     }

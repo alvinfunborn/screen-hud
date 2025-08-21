@@ -32,19 +32,33 @@
       </div>
     </div>
     <script type="module">
-      import { listen } from "@tauri-apps/api/event";
+      console.log('[HUD] external page booting');
+
       const tsEl = document.getElementById('ts');
       function fmt(ms){
         const d=new Date(ms); const p=n=>String(n).padStart(2,'0');
         return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,'0')}`;
       }
-      listen("message", (e)=>{
+      function update(payload){
         try{
-          const payload = e?.payload || {};
-          const ts = typeof payload.ts === 'number' ? payload.ts : Date.now();
+          const ts = typeof payload?.ts === 'number' ? payload.ts : Date.now();
           tsEl.textContent = fmt(ts);
-        }catch{ /* ignore */ }
+          console.log('[HUD] update', payload);
+        }catch(err){ console.error('[HUD] update error', err); }
+      }
+
+      // 初始时间戳
+      update({ ts: Date.now() });
+
+      // 全局回调，供宿主直接调用
+      window.__SCREEN_HUD_DELIVER = (payload) => { update(payload); };
+
+      // 监听来自宿主的消息（data 即 payload）
+      window.addEventListener('message', (e) => {
+        update(e?.data);
       });
+
+      console.log('[HUD] external page ready');
     </script>
   </body>
 </html>
