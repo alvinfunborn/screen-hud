@@ -1,0 +1,8 @@
+[monitoring]
+# 检测间隔/ms
+interval = 8
+# 截图下采样倍率，仅用于检测加速，遮罩坐标将自动还原到原分辨率
+capture_scale = 1.0
+
+[system]
+log_level = "debug"
