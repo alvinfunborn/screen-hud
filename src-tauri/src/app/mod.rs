@@ -1,5 +1,5 @@
 use log::{error, info};
-use tauri::Manager;
+use tauri::{Manager, Emitter};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
 mod tray;
@@ -58,11 +58,11 @@ pub fn run() {
         let main_window = app_handle.get_webview_window("main").unwrap();
 
         // 设置全局App实例
-        let app = AppState {
+        let app_state = AppState {
             handle: app_handle.clone(),
             main_window: main_window.clone(),
         };
-        AppState::set_global(app).expect("Failed to set global app instance");
+        AppState::set_global(app_state).expect("Failed to set global app instance");
         info!("[✓] global app instance set");
 
         // Initialize panic handler
@@ -82,6 +82,20 @@ pub fn run() {
             Ok(list) => info!("[✓] plugins loaded (registered): {:?}", list),
             Err(e) => error!("load_all_plugins failed: {}", e),
         }
+        
+        // 1.5) 预创建所有显示器的overlay窗口
+        info!("[overlay] Starting pre-creation of overlay windows for all monitors...");
+        match crate::overlay::OverlayPool::pre_create_all_monitors() {
+            Ok(()) => {
+                let status = crate::overlay::OverlayPool::get_pool_status();
+                info!("[✓] overlay windows pre-created successfully: {:?}", status);
+            }
+            Err(e) => {
+                error!("[overlay] Failed to pre-create overlay windows: {}", e);
+                // 不因为overlay预创建失败而阻止应用启动
+            }
+        }
+
         // 2) 异步最小 Python 环境初始化 -> 初始化插件
         let _ = std::thread::spawn(move || {
             if let Err(e) = python_env::initialize_python_environment() {
@@ -90,6 +104,29 @@ pub fn run() {
                 info!("[✓] python env minimal initialized");
                 crate::plugin::init_all_plugins();
                 info!("[✓] all plugins initialized");
+            }
+        });
+
+        // 3) 延迟预创建overlay窗口，确保Tauri环境完全就绪
+        let app_handle_clone = app_handle.clone();
+        std::thread::spawn(move || {
+            // 等待一段时间确保Tauri环境完全就绪
+            std::thread::sleep(std::time::Duration::from_millis(2000));
+            info!("[overlay] Delayed pre-creation of overlay windows...");
+            
+            match crate::overlay::OverlayPool::pre_create_all_monitors() {
+                Ok(()) => {
+                    let status = crate::overlay::OverlayPool::get_pool_status();
+                    info!("[✓] overlay windows pre-created successfully (delayed): {:?}", status);
+                    
+                    // 通知前端overlay池已就绪
+                    if let Some(main_window) = app_handle_clone.get_webview_window("main") {
+                        let _ = main_window.emit("overlay_pool_ready", status);
+                    }
+                }
+                Err(e) => {
+                    error!("[overlay] Failed to pre-create overlay windows (delayed): {}", e);
+                }
             }
         });
 
@@ -112,6 +149,11 @@ pub fn run() {
             }
             // 确保监控线程退出
             crate::system::monitoring::stop_all_monitoring();
+            
+            // 清理所有显示器的DirectX资源
+            info!("[cleanup] Cleaning up DirectX resources for all monitors...");
+            crate::monitor::screen_shot::cleanup_all_monitor_resources();
+            info!("[✓] DirectX resources cleaned up");
         }
     });
 }

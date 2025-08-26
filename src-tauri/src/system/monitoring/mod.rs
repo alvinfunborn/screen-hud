@@ -59,6 +59,30 @@ impl MonitoringSupervisor {
         }
     }
 
+    // 停止指定显示器上的所有监控
+    pub fn stop_all_on_monitor(&self, monitor_id: usize) {
+        let mut map = self.tasks.lock().unwrap();
+        let mut keys_to_remove = Vec::new();
+        
+        // 找到所有在指定显示器上的监控任务
+        for (key, (_handle, _flag)) in map.iter() {
+            if key.ends_with(&format!("_{}", monitor_id)) {
+                keys_to_remove.push(key.clone());
+            }
+        }
+        
+        // 停止并移除这些任务
+        for key in keys_to_remove {
+            if let Some((handle, flag)) = map.remove(&key) {
+                info!("[MonitoringSupervisor] Stopping monitoring task: {}", key);
+                flag.store(true, Ordering::Relaxed);
+                let _ = handle.join();
+            }
+        }
+        
+        info!("[MonitoringSupervisor] Stopped all monitoring tasks on monitor {}", monitor_id);
+    }
+
     pub fn stop_all(&self) {
         let mut map = self.tasks.lock().unwrap();
         for (_k, (handle, flag)) in map.drain() {
@@ -69,13 +93,30 @@ impl MonitoringSupervisor {
 }
 
 pub fn start_monitoring(monitor: MonitorInfo, hud: String) {
+    info!("[start_monitoring] Starting monitoring for hud '{}' on monitor {}", hud, monitor.id);
+    
+    // 在启动新监控前，先停止同一显示器上的所有其他监控
+    info!("[start_monitoring] Stopping all existing monitoring on monitor {}", monitor.id);
+    MonitoringSupervisor::global().stop_all_on_monitor(monitor.id as usize);
+    
+    // 关闭同一显示器上的所有overlay窗口
+    info!("[start_monitoring] Closing all existing overlays on monitor {}", monitor.id);
+    crate::overlay::overlay::close_all_overlays_on_monitor(monitor.id as usize);
+    
+    // 创建新的overlay窗口并启动监控
+    info!("[start_monitoring] Creating new overlay window and starting monitoring");
     crate::overlay::overlay::create_overlay_window(&hud, &monitor);
-    MonitoringSupervisor::global().start(hud, monitor);
+    MonitoringSupervisor::global().start(hud.clone(), monitor.clone());
+    
+    info!("[start_monitoring] Monitoring started successfully for hud '{}' on monitor {}", hud, monitor.id);
 }
 
 pub fn stop_monitoring(monitor: &MonitorInfo, hud: &str) {
     crate::overlay::overlay::close_overlay_window(hud, monitor.id as usize);
     MonitoringSupervisor::global().stop(hud, monitor.id as usize);
+    
+    // 注意：不清理DirectX资源，让资源管理器保留以便复用
+    // 资源会在应用退出时统一清理
 }
 
 pub fn stop_all_monitoring() { MonitoringSupervisor::global().stop_all(); }

@@ -31,10 +31,42 @@ pub fn capture_monitor_image(monitor: &MonitorInfo) -> Result<Image, String> {
 	debug!("[capture_monitor_image] got buffer {}x{} ({} bytes)", img.width, img.height, img.data.len());
 	Ok(img.into())
 }
+
+// 公共接口：清理指定显示器的DirectX资源
+pub fn cleanup_monitor_resources(monitor_id: usize) {
+    DirectXResourceManager::cleanup_monitor_instance(monitor_id);
+}
+
+// 公共接口：清理所有显示器的DirectX资源
+pub fn cleanup_all_monitor_resources() {
+    if let Some(managers) = MONITOR_RESOURCE_MANAGERS.get() {
+        if let Ok(mut managers_lock) = managers.lock() {
+            let monitor_ids: Vec<usize> = managers_lock.keys().cloned().collect();
+            let count = monitor_ids.len();
+            for monitor_id in monitor_ids {
+                if let Some(manager) = managers_lock.remove(&monitor_id) {
+                    // 清理DirectX资源
+                    if let Ok(mut mgr) = manager.lock() {
+                        mgr.duplications.clear();
+                        mgr.staging_texture = None;
+                        mgr.device = None;
+                        mgr.context = None;
+                        mgr.is_initialized = false;
+                        info!("[DirectXResourceManager] Cleaned up resources for monitor {}", monitor_id);
+                    }
+                }
+            }
+            info!("[DirectXResourceManager] Cleaned up resources for {} monitors", count);
+        }
+    }
+}
 // 全局 DirectX 资源管理器
 static DIRECTX_MANAGER: OnceLock<Arc<Mutex<DirectXResourceManager>>> = OnceLock::new();
 
-	struct DirectXResourceManager {
+// 为每个显示器创建独立的DirectX资源管理器
+static MONITOR_RESOURCE_MANAGERS: OnceLock<Arc<Mutex<HashMap<usize, Arc<Mutex<DirectXResourceManager>>>>>> = OnceLock::new();
+
+struct DirectXResourceManager {
     device: Option<ID3D11Device>,
     context: Option<ID3D11DeviceContext>,
     staging_texture: Option<ID3D11Texture2D>,
@@ -44,7 +76,8 @@ static DIRECTX_MANAGER: OnceLock<Arc<Mutex<DirectXResourceManager>>> = OnceLock:
     last_height: i32,
     // 为每个监视器缓存 duplication 以避免每帧重建
     duplications: HashMap<usize, CachedDuplication>,
-    last_image_valid: bool,
+    // 记录此管理器是为哪个适配器创建的
+    adapter_luid: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -67,14 +100,51 @@ impl DirectXResourceManager {
             last_width: 0,
             last_height: 0,
             duplications: HashMap::new(),
-            last_image_valid: false,
+            adapter_luid: None,
         }
     }
     
+    // 获取全局实例（保持向后兼容）
     fn get_instance() -> Arc<Mutex<DirectXResourceManager>> {
         DIRECTX_MANAGER.get_or_init(|| {
             Arc::new(Mutex::new(DirectXResourceManager::new()))
         }).clone()
+    }
+    
+    // 获取指定显示器的独立资源管理器
+    fn get_monitor_instance(monitor_id: usize) -> Arc<Mutex<DirectXResourceManager>> {
+        let managers = MONITOR_RESOURCE_MANAGERS.get_or_init(|| {
+            Arc::new(Mutex::new(HashMap::new()))
+        });
+        
+        let mut managers_lock = managers.lock().unwrap();
+        if let Some(manager) = managers_lock.get(&monitor_id) {
+            manager.clone()
+        } else {
+            // 为新的显示器创建独立的资源管理器
+            let new_manager = Arc::new(Mutex::new(DirectXResourceManager::new()));
+            managers_lock.insert(monitor_id, new_manager.clone());
+            new_manager
+        }
+    }
+    
+    // 清理指定显示器的资源管理器
+    fn cleanup_monitor_instance(monitor_id: usize) {
+        if let Some(managers) = MONITOR_RESOURCE_MANAGERS.get() {
+            if let Ok(mut managers_lock) = managers.lock() {
+                if let Some(manager) = managers_lock.remove(&monitor_id) {
+                    // 清理DirectX资源
+                    if let Ok(mut mgr) = manager.lock() {
+                        mgr.duplications.clear();
+                        mgr.staging_texture = None;
+                        mgr.device = None;
+                        mgr.context = None;
+                        mgr.is_initialized = false;
+                        info!("[DirectXResourceManager] Cleaned up resources for monitor {}", monitor_id);
+                    }
+                }
+            }
+        }
     }
     
     fn initialize(&mut self) -> Result<(), String> {
@@ -177,6 +247,17 @@ impl DirectXResourceManager {
             .cast::<IDXGIAdapter>()
             .map_err(|e| format!("IDXGIAdapter cast failed: {e}"))?;
 
+        // 获取适配器的LUID以确保唯一性
+        let desc = adapter1.GetDesc().map_err(|e| format!("Failed to get adapter desc: {}", e))?;
+        let adapter_luid = desc.AdapterLuid;
+        
+        // 如果适配器没变，不需要重建
+        if let Some(current_luid) = self.adapter_luid {
+            if current_luid == adapter_luid.LowPart as i64 {
+                return Ok(());
+            }
+        }
+
         let mut device: Option<ID3D11Device> = None;
         let mut context: Option<ID3D11DeviceContext> = None;
         let hr = D3D11CreateDevice(
@@ -196,12 +277,15 @@ impl DirectXResourceManager {
 
         self.device = device;
         self.context = context;
+        self.adapter_luid = Some(adapter_luid.LowPart as i64);
         self.is_initialized = true;
         // 失效旧资源与缓存
         self.staging_texture = None;
         self.last_width = 0;
         self.last_height = 0;
         self.duplications.clear();
+        
+        info!("[DirectXResourceManager] Recreated device for adapter LUID: {:?}", adapter_luid);
         Ok(())
     }
 
@@ -611,7 +695,7 @@ impl MonitorInfo {
             let start_time = std::time::Instant::now();
             
             // 获取资源管理器实例
-            let manager = DirectXResourceManager::get_instance();
+            let manager = DirectXResourceManager::get_monitor_instance(self.id);
             
             // 先确保资源管理器初始化（不提前克隆上下文，避免后续重建设备后变成悬空指针）
             {
@@ -642,15 +726,6 @@ impl MonitorInfo {
                 }
             }
             if !got {
-                if let Ok(mgr) = manager.lock() {
-                    let need = (self.width as usize * self.height as usize * 4) as usize;
-                    if mgr.last_image_valid && mgr.output_buffer.len() >= need {
-                        let image_data = mgr.output_buffer[..need].to_vec();
-                        let elapsed = start_time.elapsed();
-                        debug!("[screen_shot_directx_optimized] Reuse last frame after timeouts in {:?}: {}x{}", elapsed, self.width, self.height);
-                        return Ok(Image { width: self.width, height: self.height, data: image_data });
-                    }
-                }
                 return Err("AcquireNextFrame timeout".to_string());
             }
             let resource = match resource { Some(r) => r, None => { return Err("AcquireNextFrame returned no resource".to_string()); } };
@@ -704,16 +779,14 @@ impl MonitorInfo {
                     let dst_slice = &mut output_buffer[start..end];
                     std::ptr::copy_nonoverlapping(src, dst_slice.as_mut_ptr(), copy_bytes_per_row);
                 }
-                let out = output_buffer[..needed].to_vec();
-                mgr.last_image_valid = true;
-                out
+                output_buffer[..needed].to_vec()
             };
             
             context.Unmap(&staging_texture, 0);
             duplication.ReleaseFrame().ok();
             
             let elapsed = start_time.elapsed();
-            debug!("[screen_shot_directx_optimized] Optimized DirectX screenshot completed in {:?}: {}x{}", elapsed, width, height);
+            debug!("[screen_shot_directx_optimized] Optimized DirectX screenshot completed in {:?}: {}x{} (monitor {})", elapsed, width, height, self.id);
             
             Ok(Image { width: width as i32, height: height as i32, data: image_data })
         }

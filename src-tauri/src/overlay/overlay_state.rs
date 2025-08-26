@@ -19,4 +19,9 @@ impl OverlayState {
     pub fn remove_window(name: &str) {
         OVERLAY_WINDOWS.lock().unwrap().remove(name);
     }
+    
+    // 获取所有overlay窗口
+    pub fn get_all_windows() -> HashMap<String, WebviewWindow> {
+        OVERLAY_WINDOWS.lock().unwrap().clone()
+    }
 }

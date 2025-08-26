@@ -19,7 +19,6 @@
         padding: 12px 16px; border-radius: 10px;
         box-shadow: 0 6px 24px rgba(0,0,0,0.35);
         font-size: 18px; letter-spacing: 0.3px;
-        backdrop-filter: blur(6px);
       }
       .ts { opacity: 0.9; font-size: 14px; }
     </style>
@@ -35,14 +34,10 @@
       console.log('[HUD] external page booting');
 
       const tsEl = document.getElementById('ts');
-      function fmt(ms){
-        const d=new Date(ms); const p=n=>String(n).padStart(2,'0');
-        return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3,'0')}`;
-      }
       function update(payload){
         try{
           const ts = typeof payload?.ts === 'number' ? payload.ts : Date.now();
-          tsEl.textContent = fmt(ts);
+          tsEl.textContent = ts;
           console.log('[HUD] update', payload);
         }catch(err){ console.error('[HUD] update error', err); }
       }

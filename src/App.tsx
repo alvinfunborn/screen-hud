@@ -59,14 +59,17 @@ function App() {
   const [plugins, setPlugins] = useState<string[]>([]);
   const [activeHud, setActiveHud] = useState<string>("default");
   const [isMaximized, setIsMaximized] = useState<boolean>(false);
-  // 当前 HUD 下运行中的监控集合
-  const [runningSet, setRunningSet] = useState<Set<number>>(new Set());
+  // 记录每个显示器运行的插件：monitorId -> pluginName
+  const [monitorPlugins, setMonitorPlugins] = useState<Record<number, string>>({});
   const [faceRects, setFaceRects] = useState<Rect[]>([]);
   const [faceAngles, setFaceAngles] = useState<FaceAngleItem[]>([]);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({ width: 800, height: 400 });
   const imageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [toast, setToast] = useState<string>("");
+
+  // 计算当前运行中的显示器集合（用于兼容现有逻辑）
+  const runningSet = new Set(Object.keys(monitorPlugins).map(Number));
 
   // 窗口控制
   const handleMinimize = async () => {
@@ -124,6 +127,7 @@ function App() {
       const rects = Array.isArray(payload) ? (payload as Rect[]) : [];
       setFaceRects(rects);
     });
+    
     return () => {
       (un1 as any).then((fn: any) => fn()).catch((err: any) => console.error('Failed to cleanup toast listener', err));
       (unlisten as any).then((fn: any) => fn()).catch((err: any) => console.error("Failed to cleanup frame_info listener", err));
@@ -222,10 +226,17 @@ function App() {
 
   const toggleMonitor = async (monitor: MonitorInfo) => {
     try {
-      const isRunning = runningSet.has(monitor.id);
+      const currentPlugin = monitorPlugins[monitor.id];
+      const isRunning = currentPlugin !== undefined;
+      
       if (isRunning) {
-        await invokeWithLog("stop_monitoring", { monitor, hud: activeHud });
-        setRunningSet((prev: Set<number>) => { const next = new Set(prev); next.delete(monitor.id); return next; });
+        // 停止当前插件的监控
+        await invokeWithLog("stop_monitoring", { monitor, hud: currentPlugin });
+        setMonitorPlugins((prev) => {
+          const next = { ...prev };
+          delete next[monitor.id];
+          return next;
+        });
       } else {
         // 启动前检查插件是否 ready
         const hud = plugins.includes(activeHud) ? activeHud : (plugins[0] ?? "default");
@@ -234,11 +245,29 @@ function App() {
           showToast("插件未就绪，正在初始化环境，请稍后再试");
           return;
         }
+        
+        // 如果该显示器已经有其他插件在运行，先停止它们
+        if (currentPlugin && currentPlugin !== hud) {
+          try {
+            await invokeWithLog("stop_monitoring", { monitor, hud: currentPlugin });
+            console.log(`Stopped plugin ${currentPlugin} on monitor ${monitor.id} before starting ${hud}`);
+          } catch (e) {
+            console.error(`Failed to stop plugin ${currentPlugin} on monitor ${monitor.id}:`, e);
+          }
+        }
+        
+        // 启动新插件
         await invokeWithLog("start_monitoring", { monitor, hud });
-        setRunningSet((prev: Set<number>) => new Set([...Array.from(prev), monitor.id]));
+        setMonitorPlugins((prev) => ({
+          ...prev,
+          [monitor.id]: hud
+        }));
+        
+        showToast(`显示器 ${monitor.id + 1} 已启动插件: ${hud}`);
       }
     } catch (e) {
       console.error('toggleMonitor failed', e);
+      showToast(`操作失败: ${e instanceof Error ? e.message : '未知错误'}`);
     }
   };
 
@@ -289,6 +318,7 @@ function App() {
             <button className="win-btn close" onClick={handleClose} aria-label="Close">×</button>
           </div>
         </div>
+        
         <section className="monitor-section">
           <div className="display-viewport" ref={viewportRef}>
           <div className="display-canvas" style={{ width: `${viewportSize.width}px`, height: `${viewportSize.height}px` }}>
@@ -297,16 +327,19 @@ function App() {
               const top = offsetY + (m.y - bounds.minY) * scale;
               const width = m.width * scale;
               const height = m.height * scale;
-              const isRunning = runningSet.has(m.id);
+              const isRunning = monitorPlugins[m.id] !== undefined;
               return (
                 <div
                   key={m.id}
                   className={`display-monitor ${isRunning ? 'selected' : ''}`}
                   style={{ left, top, width, height }}
                   onClick={() => toggleMonitor(m)}
-                  title={`位置(${m.x}, ${m.y}) 尺寸 ${m.width}×${m.height} 缩放 ${m.scale_factor}`}
+                  title={`位置(${m.x}, ${m.y}) 尺寸 ${m.width}×${m.height} 缩放 ${m.scale_factor}${isRunning ? `\n运行插件: ${monitorPlugins[m.id]}` : ''}`}
                 >
                   <div className="display-label">{m.id + 1}</div>
+                  {isRunning && (
+                    <div className="plugin-label">{monitorPlugins[m.id]}</div>
+                  )}
                 </div>
               );
             })}

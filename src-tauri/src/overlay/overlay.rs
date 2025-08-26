@@ -1,5 +1,5 @@
 use log::{error, info, warn};
-use tauri::{Emitter, Manager, Url};
+use tauri::{Emitter, Url};
 use windows::Win32::{
     Foundation::HWND,
     Graphics::Dwm::{DwmSetWindowAttribute, DWMWINDOWATTRIBUTE},
@@ -10,54 +10,61 @@ use windows::Win32::{
     },
 };
 
-use crate::{app::AppState, monitor::MonitorInfo, overlay::OverlayState};
+use crate::{app::AppState, monitor::MonitorInfo, overlay::{OverlayState, OverlayPool}};
 // 不再在创建时下发样式，前端会在初始化时 invoke 获取
 
 pub fn create_overlay_window(
     hud: &str,
     monitor: &MonitorInfo,
 ) {
-    info!("[create_overlay_window] Starting overlay window creation...");
-    info!("[create_overlay_window] Monitor info: monitor={:?}", monitor);
+    info!("[create_overlay_window] Starting overlay window creation for hud '{}' on monitor {}", hud, monitor.id);
     
     let monitor_id = monitor.id;
     let window_name = format!("overlay_{}_{}", hud, monitor_id);
-    // 如果已存在，先关闭
-    if let Some(existing_window) = AppState::get_global().unwrap().handle.get_webview_window(&window_name) {
-        warn!("[create_overlay_window] close existing window: {}", window_name);
-        if let Err(e) = existing_window.close() {
-            error!(
-                "[create_overlay_window] close existing window failed: {}",
-                e
-            );
-        }
+    
+    // 如果已存在，直接复用
+    if let Some(existing_window) = OverlayState::get_window(&window_name) {
+        warn!("[create_overlay_window] reuse existing overlay window: {}", window_name);
+        let logical_w = monitor.width as f64 / monitor.scale_factor;
+        let logical_h = monitor.height as f64 / monitor.scale_factor;
+        let _ = existing_window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(logical_w, logical_h)));
+        let _ = existing_window.set_position(tauri::PhysicalPosition::new(monitor.x, monitor.y));
+        if let Some(u) = resolve_plugin_html_url(hud) { let _ = existing_window.navigate(u); }
+        let _ = existing_window.show();
+        return;
     }
 
-    let width = monitor.width as f64 / monitor.scale_factor;
-    let height = monitor.height as f64 / monitor.scale_factor;
-    // 使用完整的 monitor 尺寸，确保全屏显示
-    let window_width = monitor.width as f64;
-    let window_height = monitor.height as f64;
-    let position_x = monitor.x;
-    let position_y = monitor.y;
-    info!(
-        "[create_overlay_window] Calculated dimensions: position({}, {}), size({}x{}), scale_factor: {}",
-        position_x, position_y, window_width, window_height, monitor.scale_factor
-    );
+    // 从预创建的池中获取overlay窗口
+    info!("[create_overlay_window] Acquiring pre-created overlay from pool for monitor {}", monitor_id);
+    let window = match OverlayPool::acquire(&monitor) {
+        Some(w) => w,
+        None => { 
+            error!("[create_overlay_window] no pre-created overlay available in pool for monitor {}", monitor_id); 
+            return; 
+        }
+    };
+    info!("[create_overlay_window] Pre-created overlay acquired successfully");
+
+    // 设置窗口属性
+    let logical_w = monitor.width as f64 / monitor.scale_factor;
+    let logical_h = monitor.height as f64 / monitor.scale_factor;
     
-    info!("[create_overlay_window] Building window...");
-    
-    // 添加更多日志来诊断build过程
-    info!("[create_overlay_window] About to create WebviewWindowBuilder...");
-    
-    info!("[create_overlay_window] WebviewWindowBuilder created, calling build()...");
-    
-    let app_state = AppState::get_global().unwrap();
-    let handle = app_state.handle.clone();
-    
-    // 先解析插件 URL（外部页面，用户可自定义）
+    if let Err(e) = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(logical_w, logical_h))) {
+        warn!("[create_overlay_window] set_size(Logical) failed: {}", e);
+    }
+    if let Err(e) = window.set_position(tauri::PhysicalPosition::new(monitor.x, monitor.y)) { 
+        warn!("[create_overlay_window] set_position failed: {}", e); 
+    }
+    if let Err(e) = window.set_title(&window_name) { 
+        warn!("[create_overlay_window] set_title failed: {}", e); 
+    }
+
+    info!("[create_overlay_window] Window configured: size {}x{} (logical {}x{}), position ({}, {})", 
+        monitor.width, monitor.height, logical_w, logical_h, monitor.x, monitor.y);
+
+    // 解析插件URL
     let plugin_url = if let Some(u) = resolve_plugin_html_url(hud) {
-        info!("[create_overlay_window] Using external plugin HTML: {}", u);
+        info!("[create_overlay_window] Using plugin HTML: {}", u);
         u
     } else {
         warn!("[create_overlay_window] Plugin HTML not found for '{}', abort creating overlay", hud);
@@ -65,78 +72,39 @@ pub fn create_overlay_window(
             let msg = format!("插件 '{}' 的 HUD 页面未配置。请创建: plugins/{}/screen_hud.html", hud, hud);
             let _ = app.main_window.emit("toast", msg);
         }
+        // 将窗口归还到池中
+        OverlayPool::release(monitor_id, window);
         return;
     };
 
-    // 构建时使用应用内简单页面，避免外部依赖和 feature 限制
-    let initial_url = tauri::WebviewUrl::External("about:blank".parse().unwrap());
+    // 直接导航到插件页面
+    info!("[create_overlay_window] Navigating to plugin URL: {}", plugin_url);
+    if let Err(e) = window.navigate(plugin_url.clone()) {
+        error!("[create_overlay_window] Failed to navigate to plugin URL: {}", e);
+        // 导航失败，归还窗口到池中
+        OverlayPool::release(monitor_id, window);
+        return;
+    }
 
-    info!("[create_overlay_window] Creating WebviewWindowBuilder with URL: {:?}", initial_url);
+    // 显示窗口
+    if let Err(e) = window.show() { 
+        warn!("[create_overlay_window] Failed to show window: {}", e); 
+    } else {
+        info!("[create_overlay_window] Window shown successfully");
+    }
 
-    let handle_cloned = handle.clone();
-    let window_name_cloned = window_name.clone();
-    let plugin_url_cloned = plugin_url.clone();
+    // 在 debug 模式下打开 devtools
+    if log::max_level() == log::LevelFilter::Debug {
+        let _ = window.open_devtools();
+        info!("[create_overlay_window] Devtools opened (debug mode)");
+    }
 
-    info!("[create_overlay_window] Dispatch build to main thread...");
-    let _ = handle.run_on_main_thread(move || {
-        info!("[create_overlay_window][main] getting pre-defined overlay window...");
-        let window = match handle_cloned.get_webview_window("overlay_template") {
-            Some(w) => w,
-            None => { error!("[create_overlay_window][main] overlay_template window not found"); return; }
-        };
- 
-        info!("[create_overlay_window][main] Window created successfully");
- 
-         // 设置窗口属性
-         if let Err(e) = window.set_size(tauri::PhysicalSize::new(window_width, window_height)) { 
-             warn!("[create_overlay_window][main] set_size failed: {}", e); 
-         }
-         if let Err(e) = window.set_position(tauri::PhysicalPosition::new(position_x, position_y)) { 
-             warn!("[create_overlay_window][main] set_position failed: {}", e); 
-         }
-         info!("[create_overlay_window][main] Window size set to {}x{}, position set to ({}, {})", 
-             window_width, window_height, position_x, position_y);
-         if let Err(e) = window.set_title(&window_name_cloned) { 
-             warn!("[create_overlay_window][main] set_title failed: {}", e); 
-         }
- 
-         // 显示窗口
-         if let Err(e) = window.show() { 
-             warn!("[create_overlay_window][main] Failed to show window: {}", e); 
-         } else {
-             info!("[create_overlay_window][main] Window shown successfully");
-         }
- 
-         // 延迟导航到插件页面，确保窗口完全加载
-         let window_cloned = window.clone();
-         let plugin_url_cloned_for_nav = plugin_url_cloned.clone();
-         std::thread::spawn(move || {
-             std::thread::sleep(std::time::Duration::from_millis(500));
-             info!("[create_overlay_window][nav] Attempting to navigate to: {}", plugin_url_cloned_for_nav);
-             info!("[create_overlay_window][nav] Current window URL before navigation: {:?}", window_cloned.url());
-             match window_cloned.navigate(plugin_url_cloned_for_nav.clone()) {
-                 Ok(_) => info!("[create_overlay_window][nav] navigate to plugin url ok: {}", plugin_url_cloned_for_nav),
-                 Err(e) => warn!("[create_overlay_window][nav] navigate failed: {}", e),
-             }
-             // 等待一下再检查导航后的状态
-             std::thread::sleep(std::time::Duration::from_millis(100));
-             info!("[create_overlay_window][nav] Window URL after navigation: {:?}", window_cloned.url());
-         });
- 
-         // 在 debug 模式下打开 devtools
-         if log::max_level() == log::LevelFilter::Debug {
-             let _ = window.open_devtools();
-             info!("[create_overlay_window][main] Devtools opened (debug mode)");
-         }
- 
-         OverlayState::set_window(window_name_cloned.clone(), window.clone());
-         info!("[create_overlay_window][main] Window stored in OverlayState");
-     });
+    // 保存到OverlayState
+    OverlayState::set_window(window_name.clone(), window.clone());
+    info!("[create_overlay_window] Window stored in OverlayState");
 
-    info!("[create_overlay_window] build dispatched to main thread, function return");
-
-    // 确保窗口位置正确
-    info!("[create_overlay_window] Getting window handle...");
+    // 配置窗口样式
+    info!("[create_overlay_window] Configuring window styles...");
     if let Some(window) = OverlayState::get_window(&window_name) {
         match window.hwnd() {
             Ok(hwnd) => {
@@ -156,7 +124,7 @@ pub fn create_overlay_window(
                     );
                     info!("[create_overlay_window] Setting transparent style and topmost...");
                     set_window_transparent_style(&window, hwnd_raw as i64);
-                    // 通过“先取消再设置顶置 + 显示”确保位于任务栏之上
+                    // 通过"先取消再设置顶置 + 显示"确保位于任务栏之上
                     let _ = SetWindowPos(
                         HWND(hwnd_raw as *mut _),
                         Some(HWND(HWND_NOTOPMOST.0)),
@@ -185,7 +153,7 @@ pub fn create_overlay_window(
         warn!("[create_overlay_window] Window not found in OverlayState: {}", window_name);
     }
     
-    info!("[create_overlay_window] Overlay window creation completed");
+    info!("[create_overlay_window] Overlay window creation completed for hud '{}' on monitor {}", hud, monitor_id);
 }
 
 fn resolve_plugin_html_url(hud: &str) -> Option<Url> {
@@ -237,13 +205,6 @@ fn resolve_plugin_html_url(hud: &str) -> Option<Url> {
 fn set_window_transparent_style(window: &tauri::WebviewWindow, hwnd_raw: i64) {
     info!("[set_overlay_style] Setting window transparent style...");
     
-    // 设置无任务栏图标并确保在最顶层
-    if let Err(e) = window.set_skip_taskbar(true) {
-        error!("[set_overlay_style] set skip taskbar failed: {}", e);
-    } else {
-        info!("[set_overlay_style] Skip taskbar set successfully");
-    }
-    
     // 置顶（配合后续的 SetWindowPos 再做一次保证）
     if let Err(e) = window.set_always_on_top(true) {
         error!("[set_overlay_style] set always on top failed: {}", e);
@@ -293,7 +254,38 @@ unsafe fn apply_click_through_to_hwnd(hwnd: HWND) {
 pub fn close_overlay_window(hud: &str, monitor_id: usize) {
     let window_name = format!("overlay_{}_{}", hud, monitor_id);
     if let Some(window) = OverlayState::get_window(&window_name) {
-        let _ = window.close();
+        // 清理 OverlayState 映射，避免残留引用
         OverlayState::remove_window(&window_name);
+        // 释放回池
+        crate::overlay::OverlayPool::release(monitor_id, window);
     }
+}
+
+// 关闭指定显示器上的所有overlay窗口
+pub fn close_all_overlays_on_monitor(monitor_id: usize) {
+    info!("[close_all_overlays_on_monitor] Closing all overlays on monitor {}", monitor_id);
+    
+    // 获取所有overlay窗口名称
+    let all_windows = OverlayState::get_all_windows();
+    let mut windows_to_close = Vec::new();
+    
+    // 找到所有在指定显示器上的overlay窗口
+    for (window_name, _) in all_windows {
+        if window_name.ends_with(&format!("_{}", monitor_id)) {
+            windows_to_close.push(window_name);
+        }
+    }
+    
+    // 关闭这些窗口
+    for window_name in &windows_to_close {
+        info!("[close_all_overlays_on_monitor] Closing overlay window: {}", window_name);
+        if let Some(window) = OverlayState::get_window(window_name) {
+            // 清理 OverlayState 映射
+            OverlayState::remove_window(window_name);
+            // 释放回池
+            crate::overlay::OverlayPool::release(monitor_id, window);
+        }
+    }
+    
+    info!("[close_all_overlays_on_monitor] Closed {} overlay windows on monitor {}", windows_to_close.len(), monitor_id);
 }

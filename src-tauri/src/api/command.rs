@@ -1,5 +1,6 @@
 use crate::{monitor::{monitor, MonitorInfo}, system::monitoring};
-use log::info;
+use log::{info, error};
+use std::collections::HashMap;
 
 #[tauri::command]
 pub fn get_monitors() -> Vec<MonitorInfo> {
@@ -29,6 +30,36 @@ pub fn is_plugin_ready(hud: String) -> bool {
     let dt = t0.elapsed().as_millis();
     info!("[command] is_plugin_ready ok: {} -> {} ({} ms)", hud, res, dt);
     res
+}
+
+#[tauri::command]
+pub fn get_overlay_pool_status() -> HashMap<usize, usize> {
+    let t0 = std::time::Instant::now();
+    info!("[command] get_overlay_pool_status enter");
+    let res = crate::overlay::OverlayPool::get_pool_status();
+    let dt = t0.elapsed().as_millis();
+    info!("[command] get_overlay_pool_status ok: {:?} ({} ms)", res, dt);
+    res
+}
+
+#[tauri::command]
+pub fn manually_pre_create_overlays() -> Result<HashMap<usize, usize>, String> {
+    let t0 = std::time::Instant::now();
+    info!("[command] manually_pre_create_overlays enter");
+    
+    match crate::overlay::OverlayPool::pre_create_all_monitors() {
+        Ok(()) => {
+            let status = crate::overlay::OverlayPool::get_pool_status();
+            let dt = t0.elapsed().as_millis();
+            info!("[command] manually_pre_create_overlays ok: {:?} ({} ms)", status, dt);
+            Ok(status)
+        }
+        Err(e) => {
+            let dt = t0.elapsed().as_millis();
+            error!("[command] manually_pre_create_overlays failed: {} ({} ms)", e, dt);
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]

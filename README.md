@@ -1,16 +1,92 @@
-# sin5_projects_screen-hud_draft
+# Screen HUD
 
-实现一个screen-hud框架应用, 基于tauri框架, 由rust端负责按配置截屏, 截图提交给python端, python端负责处理截图获取结果, 并返回给rust端, 再由rust端发布到overlay前端, 前端负责展示
+一个基于 Tauri + React 的屏幕 HUD 应用，支持插件化扩展。
 
-python端代码和overlay代码由rust端启动时加载到内存, 并提供接口给rust端调用
+## 新特性：预创建 Overlay 窗口 + 监控独占
 
-其中python端提供oninit负责环境初始化, 提供on_screenshot负责处理截图并返回结果, ondestroy负责停止
-其中overlay前端提供onmessage消费rust端发送的消息(这个就是python端返回的结果), 并展示到屏幕上
+### 问题解决
+之前的版本在动态创建 overlay 窗口时遇到了技术难题。现在我们采用了一个更可靠的解决方案：
 
-功能清单
-1. 加载exe同级目录下的(开发环境下加载根目录下的)plugins目录, 每个目录表示一个插件, 每个插件目录下有一个screen_hud.py和一个screen_hud.html, 其中screen_hud.py是插件的逻辑代码, screen_hud.html是插件的UI代码
-2. 插件的逻辑代码需要实现oninit, on_screenshot, ondestroy三个方法, 其中oninit负责环境初始化, on_screenshot负责处理截图并返回结果, ondestroy负责停止插件; 还需要实现is_ready方法, 用于判断插件是否就绪
-1. 插件的ui代码需要实现onmessage, 消费rust端emit的消息, 这个消息就是on_screenshot返回的结果
-1. 主窗口启动后按tab展示已加载的插件, 每个tab页面下仍然是显示器布局
-1. hud线程的启停: 每种hud的每个屏幕都可以独立启停
-1. 在启动hud时要先为插件初始化环境, 即调用oninit方法, 然后检查is_ready直到返回成功
+**预创建方案**：
+- 应用启动时，为每个显示器预创建 1 个 overlay 窗口（固定数量）
+- 插件点击启动后，直接跳转到插件的 `screen_hud.html`
+- 避免了动态创建窗口的复杂性，提高了稳定性
+
+**监控独占机制**：
+- 每个显示器同时只能运行一个插件的监控
+- 启动新插件时，自动停止同一显示器上的其他插件监控
+- 确保显示器资源的独占使用，避免冲突
+
+### 技术实现
+1. **OverlayPool**: 管理预创建的 overlay 窗口池
+   - 每个显示器预创建 1 个 overlay 窗口
+   - 窗口使用完毕后归还到池中，重置为初始状态
+2. **预创建逻辑**: 在应用启动时自动创建
+3. **窗口复用**: 从池中获取窗口，使用完毕后归还
+4. **状态监控**: 前端显示每个显示器的 overlay 池状态
+5. **监控独占**: 启动新监控前自动停止同一显示器上的其他监控
+
+### 使用方法
+1. 启动应用后，overlay 窗口会自动预创建（每个显示器1个）
+2. 点击显示器启动监控时：
+   - 自动停止同一显示器上的其他插件监控
+   - 从池中获取预创建的窗口
+   - 导航到插件的screen_hud.html
+3. 停止监控时，窗口会归还到池中，重置为初始状态
+
+### 优势
+- **稳定性**: 避免了动态创建窗口的复杂性
+- **性能**: 预创建的窗口可以立即使用，无需等待创建
+- **资源管理**: 每个显示器只预创建必要的窗口数量
+- **独占控制**: 确保每个显示器同时只运行一个插件，避免资源冲突
+- **可维护性**: 代码结构更清晰，逻辑更简单
+- **用户体验**: 启动监控更快，响应更及时
+
+## 开发环境
+
+### 前置要求
+- Node.js 18+
+- Rust 1.70+
+- Python 3.8+ (用于插件)
+
+### 安装依赖
+```bash
+npm install
+```
+
+### 开发模式
+```bash
+npm run tauri dev
+```
+
+### 构建
+```bash
+npm run build
+npm run tauri build
+```
+
+## 插件开发
+
+### 插件结构
+```
+plugins/
+├── YourPlugin/
+│   ├── screen_hud.html    # HUD 显示页面
+│   └── screen_hud.py      # Python 插件逻辑
+```
+
+### 插件接口
+- `on_screenshot(image)`: 处理截图数据
+- 通过 `emit_message_to_overlay()` 向前端发送消息
+
+## 架构说明
+
+- **前端**: React + TypeScript + Vite
+- **后端**: Rust + Tauri
+- **插件**: Python + HTML
+- **Overlay**: WebView2 窗口池管理（每显示器1个）
+- **监控**: 独占式监控，每显示器同时只运行一个插件
+
+## 许可证
+
+MIT License
