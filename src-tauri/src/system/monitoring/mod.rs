@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::api::emitter;
-use crate::{config, monitor::{MonitorInfo, screen_shot}};
+use crate::{config, monitor::{MonitorInfo, screen_shot}, plugin::plugin::get_plugin_interval};
 
 use once_cell::sync::Lazy;
 
@@ -28,10 +28,18 @@ impl MonitoringSupervisor {
         let stop_in_thread = stop_flag.clone();
         let handle = std::thread::spawn(move || {
             unsafe { let _ = CoInitializeEx(None, COINIT_MULTITHREADED); }
-            let interval = config::get_config()
-                .and_then(|c| c.monitoring)
-                .map(|m| m.interval)
+            
+            // 优先使用插件的interval接口，如果没有则使用全局配置
+            let interval = get_plugin_interval(&hud)
+                .or_else(|| {
+                    config::get_config()
+                        .and_then(|c| c.monitoring)
+                        .map(|m| m.interval)
+                })
                 .unwrap_or(16);
+            
+            info!("[MonitoringSupervisor] Using interval: {} ms for plugin: {}", interval, hud);
+            
             loop {
                 if stop_in_thread.load(Ordering::Relaxed) { break; }
                 cal(hud.clone(), monitor.clone());

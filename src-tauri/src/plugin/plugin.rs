@@ -32,3 +32,34 @@ pub fn call_on_screenshot(hud: &str, image: &Image) -> Option<anyhow::Result<Val
     }
     Some(ret)
 }
+
+pub fn get_plugin_interval(hud: &str) -> Option<u64> {
+    /// 读取插件的轮询间隔
+    /// 
+    /// Args:
+    ///     hud: 插件名称
+    ///     
+    /// Returns:
+    ///     Option<u64>: 插件的轮询间隔（毫秒），如果没有该接口或读取失败则返回None
+    let module = plugin_state::get_module(hud)?;
+    let ret = Python::with_gil(|py| -> anyhow::Result<u64> {
+        let m = module.as_ref(py);
+        // 尝试获取interval函数
+        let f = m.getattr("interval").context("interval function not found")?;
+        // 调用interval函数获取轮询间隔
+        let v = f.call0()?;
+        let interval: u64 = v.extract()?;
+        Ok(interval)
+    });
+    
+    match ret {
+        Ok(interval) => {
+            info!("[plugin] get_plugin_interval: {} -> {} ms", hud, interval);
+            Some(interval)
+        }
+        Err(e) => {
+            error!("[plugin] get_plugin_interval failed: {} ({})", hud, e);
+            None
+        }
+    }
+}

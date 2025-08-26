@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FaceBlur Overlay</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: transparent;
+            overflow: hidden;
+            pointer-events: none;
+            /* 确保没有全局偏移 - 参考 screen-ghost */
+            position: fixed;
+            left: 0;
+            top: 0;
+            width: 100vw;
+            height: 100vh;
+        }
+        
+        .face-blur {
+            position: fixed; /* 改为 fixed 定位，相对于视口 */
+            /* 马赛克方格大小（可由 JS 动态覆盖） */
+            --tile: 16px;
+            /* 完全不透明的现代化扁平马赛克效果 */
+            background: 
+                linear-gradient(45deg, 
+                    #2c2c2c 25%, 
+                    #1a1a1a 25%, 
+                    #1a1a1a 75%, 
+                    #2c2c2c 75%),
+                linear-gradient(45deg, 
+                    #2c2c2c 25%, 
+                    #1a1a1a 25%, 
+                    #1a1a1a 75%, 
+                    #2c2c2c 75%);
+            background-size: var(--tile) var(--tile);
+            background-position: 0 0, calc(var(--tile) / 2) calc(var(--tile) / 2);
+            
+            /* 现代化扁平设计 - 无边框，无阴影 */
+            border: none;
+            border-radius: 8px;
+            box-shadow: none;
+            
+            /* 完全不透明的背景 */
+            background-color: #1a1a1a;
+            
+            pointer-events: none;
+            z-index: 10000;
+            /* 确保没有默认的padding和margin */
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            
+            /* 现代化过渡效果 */
+            transition: all 0.2s ease-out;
+        }
+        
+        /* 悬停时的扁平化效果 */
+        .face-blur:hover {
+            transform: scale(1.01);
+            background-color: #2a2a2a;
+        }
+    </style>
+</head>
+<body>
+    <script>
+        // 全局变量
+        let currentFaces = [];
+        let blurStrength = 20; // 用作马赛克方格大小的基准
+        let expandRatio = 0.1;
+        
+        // 根据强度计算马赛克方格大小（像素）
+        function computeMosaicTile(strength) {
+            const s = Number(strength) || 16;
+            return Math.max(6, Math.min(64, Math.round(s)));
+        }
+        
+        // 创建马赛克元素
+        function createBlurElement(x, y, w, h, angle = 0) {
+            const blur = document.createElement('div');
+            blur.className = 'face-blur';
+            
+            // 计算扩边后的尺寸
+            const expandW = Math.round(w * (1 + expandRatio));
+            const expandH = Math.round(h * (1 + expandRatio));
+            const expandX = Math.max(0, x - Math.round((expandW - w) / 2));
+            const expandY = Math.max(0, y - Math.round((expandH - h) / 2));
+            
+            // 设置位置和尺寸
+            blur.style.left = expandX + 'px';
+            blur.style.top = expandY + 'px';
+            blur.style.width = expandW + 'px';
+            blur.style.height = expandH + 'px';
+            
+            // 应用马赛克方格大小
+            blur.style.setProperty('--tile', computeMosaicTile(blurStrength) + 'px');
+            
+            // 如果有角度，应用旋转变换
+            if (Math.abs(angle) > 0.1) {
+                blur.style.transform = `rotate(${angle}deg)`;
+                blur.style.transformOrigin = 'center center';
+            }
+            
+            return blur;
+        }
+        
+        // 清除所有马赛克
+        function clearBlurs() {
+            const existing = document.querySelectorAll('.face-blur');
+            existing.forEach(el => el.remove());
+        }
+        
+        // 渲染人脸马赛克
+        function renderFaceBlurs(faceData) {
+            // 清除之前的马赛克
+            clearBlurs();
+            
+            if (!Array.isArray(faceData) || faceData.length === 0) {
+                return;
+            }
+            
+            // 为每个检测到的人脸创建马赛克
+            faceData.forEach(face => {
+                if (Array.isArray(face) && face.length >= 5) {
+                    const [x, y, w, h, angle] = face;
+                    const blur = createBlurElement(x, y, w, h, angle);
+                    document.body.appendChild(blur);
+                }
+            });
+            
+            currentFaces = faceData;
+        }
+        
+        // 处理来自 Python 的消息
+        function handleMessage(message) {
+            try {
+                let data;
+                if (typeof message === 'string') {
+                    data = JSON.parse(message);
+                } else {
+                    data = message;
+                }
+                
+                // 渲染人脸马赛克
+                renderFaceBlurs(data);
+                
+            } catch (error) {
+                console.error('FaceBlur: 处理消息时出错:', error);
+            }
+        }
+        
+        // 设置配置参数
+        function setConfig(config) {
+            if (config.blurStrength !== undefined) {
+                blurStrength = config.blurStrength;
+            }
+            if (config.expandRatio !== undefined) {
+                expandRatio = config.expandRatio;
+            }
+            
+            // 重新渲染当前人脸
+            if (currentFaces.length > 0) {
+                renderFaceBlurs(currentFaces);
+            }
+        }
+        
+        // 监听来自 Rust 的消息
+        window.addEventListener('message', (e) => {
+            if (e?.data) {
+                handleMessage(e.data);
+            }
+        });
+        
+        // 导出函数供外部调用
+        window.handleMessage = handleMessage;
+        window.setConfig = setConfig;
+        window.clearBlurs = clearBlurs;
+        window.getCurrentFaces = () => currentFaces;
+    </script>
+</body>
+</html>
