@@ -5,4 +5,4 @@ interval = 8
 capture_scale = 1.0
 
 [system]
-log_level = "debug"
+log_level = "info"

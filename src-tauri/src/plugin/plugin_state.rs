@@ -72,8 +72,10 @@ pub fn init_all_plugins() {
                     
                     let res = Python::with_gil(|py| {
                         let m = module.as_ref(py);
-                        if let Ok(f) = m.getattr("oninit") { 
-                            f.call0().map(|_| ()) 
+                        // 使用标准化接口
+                        let f = m.getattr("plugin_init");
+                        if let Ok(func) = f { 
+                            func.call0().map(|_| ()) 
                         } else { 
                             Ok(()) 
                         }
@@ -259,8 +261,10 @@ pub fn is_plugin_ready(hud: &str) -> bool {
             if let Some(module) = map.get(hud) {
                 Python::with_gil(|py| {
                     let m = module.as_ref(py);
-                    if let Ok(f) = m.getattr("is_ready") { 
-                        f.call0().map(|v| v.is_true().unwrap_or(false)).unwrap_or(false) 
+                    // 使用标准化接口
+                    let f = m.getattr("plugin_ready");
+                    if let Ok(func) = f { 
+                        func.call0().map(|v| v.is_true().unwrap_or(false)).unwrap_or(false) 
                     } else { 
                         true 
                     }

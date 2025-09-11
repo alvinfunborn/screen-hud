@@ -664,3 +664,145 @@ html, body, #root {
     color: #e0e0e0;
   }
 }
+
+/* Plugin tooltip */
+.plugin-tooltip {
+  background: rgba(0, 0, 0, 0.95);
+  border: 1px solid #333;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  padding: 0;
+  max-width: 320px;
+  min-width: 280px;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  cursor: default;
+  /* 添加一些上边距，让鼠标更容易移动到tooltip */
+  margin-top: 4px;
+}
+
+.tooltip-content {
+  padding: 16px;
+}
+
+.tooltip-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #333;
+}
+
+.tooltip-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.tooltip-header .version {
+  font-size: 12px;
+  color: #888;
+  background: #333;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.tooltip-description {
+  margin-bottom: 12px;
+  font-size: 14px;
+  color: #ccc;
+  line-height: 1.4;
+}
+
+.tooltip-features {
+  margin-bottom: 12px;
+}
+
+.tooltip-features strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: #fff;
+}
+
+.tooltip-features ul {
+  margin: 0;
+  padding-left: 16px;
+  list-style-type: disc;
+}
+
+.tooltip-features li {
+  font-size: 12px;
+  color: #aaa;
+  margin-bottom: 2px;
+}
+
+.tooltip-status {
+  margin-bottom: 12px;
+}
+
+.status-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.status-label {
+  color: #888;
+}
+
+.status-value {
+  color: #fff;
+  font-weight: 500;
+}
+
+.status-value.ready {
+  color: #4caf50;
+}
+
+.status-value.not-ready {
+  color: #f44336;
+}
+
+.tooltip-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #333;
+}
+
+.tooltip-tags .tag {
+  background: #333;
+  color: #aaa;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+/* 动态插件信息显示样式 */
+.plugin-info {
+  max-width: 100%;
+}
+
+.plugin-info-json {
+  font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+  font-size: 12px;
+  color: #ccc;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 12px;
+  border-radius: 4px;
+  margin: 0;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  max-height: 400px;
+  overflow-y: auto;
+  border: 1px solid #333;
+}

@@ -94,3 +94,31 @@ pub fn stop_monitoring(monitor: MonitorInfo, hud: String) {
     let dt = t0.elapsed().as_millis();
     info!("[command] stop_monitoring ok ({} ms)", dt);
 }
+
+#[tauri::command]
+pub fn get_plugin_info(hud: String) -> Result<serde_json::Value, String> {
+    let t0 = std::time::Instant::now();
+    info!("[command] get_plugin_info enter: {}", hud);
+    
+    match crate::plugin::plugin::get_plugin_info(&hud) {
+        Some(result) => {
+            let dt = t0.elapsed().as_millis();
+            match result {
+                Ok(info) => {
+                    info!("[command] get_plugin_info ok: {} ({} ms)", hud, dt);
+                    Ok(info)
+                }
+                Err(e) => {
+                    let dt = t0.elapsed().as_millis();
+                    error!("[command] get_plugin_info failed: {} ({}) ({} ms)", hud, e, dt);
+                    Err(e.to_string())
+                }
+            }
+        }
+        None => {
+            let dt = t0.elapsed().as_millis();
+            error!("[command] get_plugin_info failed: plugin not found: {} ({} ms)", hud, dt);
+            Err("Plugin not found".to_string())
+        }
+    }
+}

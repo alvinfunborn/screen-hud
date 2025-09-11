@@ -5,6 +5,17 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./App.css";
 import PythonInstallationProgress from "./components/PythonInstallationProgress";
 
+// 动态渲染插件信息的组件
+function PluginInfoDisplay({ data }: { data: any }) {
+  return (
+    <div className="plugin-info">
+      <pre className="plugin-info-json">
+        {JSON.stringify(data, null, 2)}
+      </pre>
+    </div>
+  );
+}
+
 // 统一封装 tauri invoke 调用，输出耗时与错误
 async function invokeWithLog<T>(cmd: string, args?: any): Promise<T> {
 	const t0 = performance.now();
@@ -72,6 +83,12 @@ function App() {
   const [canScrollLeft, setCanScrollLeft] = useState<boolean>(false);
   const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
   const pluginTabsRef = useRef<HTMLDivElement | null>(null);
+  
+  // 新增：插件信息悬停相关状态
+  const [pluginInfo, setPluginInfo] = useState<any>(null);
+  const [hoveredPlugin, setHoveredPlugin] = useState<string | null>(null);
+  const [tooltipPosition, setTooltipPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [hideTimeout, setHideTimeout] = useState<NodeJS.Timeout | null>(null);
 
   // 计算当前运行中的显示器集合（用于兼容现有逻辑）
   const runningSet = new Set(Object.keys(monitorPlugins).map(Number));
@@ -102,10 +119,74 @@ function App() {
     window.setTimeout(() => setToast("") , 1800);
   };
 
+  // 新增：加载插件信息
+  const loadPluginInfo = async (pluginName: string) => {
+    try {
+      const info = await invokeWithLog<any>("get_plugin_info", { hud: pluginName });
+      setPluginInfo(info);
+    } catch (e) {
+      console.error("Failed to load plugin info:", e);
+      setPluginInfo(null);
+    }
+  };
+
+  // 新增：处理插件标签鼠标悬停
+  const handlePluginHover = (pluginName: string, event: React.MouseEvent) => {
+    // 清除之前的隐藏定时器
+    if (hideTimeout) {
+      clearTimeout(hideTimeout);
+      setHideTimeout(null);
+    }
+    
+    setHoveredPlugin(pluginName);
+    const rect = event.currentTarget.getBoundingClientRect();
+    setTooltipPosition({
+      x: rect.left + rect.width / 2,
+      y: rect.bottom + 4  // 减少间距，让鼠标更容易移动到tooltip
+    });
+    loadPluginInfo(pluginName);
+  };
+
+  // 新增：处理插件标签鼠标离开
+  const handlePluginLeave = () => {
+    // 延迟隐藏，给用户时间移动到tooltip
+    const timeout = setTimeout(() => {
+      setHoveredPlugin(null);
+      setPluginInfo(null);
+      setHideTimeout(null);
+    }, 300); // 300ms延迟
+    setHideTimeout(timeout);
+  };
+
+  // 新增：处理tooltip鼠标进入
+  const handleTooltipEnter = () => {
+    // 清除隐藏定时器
+    if (hideTimeout) {
+      clearTimeout(hideTimeout);
+      setHideTimeout(null);
+    }
+  };
+
+  // 新增：处理tooltip鼠标离开
+  const handleTooltipLeave = () => {
+    setHoveredPlugin(null);
+    setPluginInfo(null);
+    setHideTimeout(null);
+  };
+
   // Load monitors on component mount
   useEffect(() => {
     loadMonitors();
   }, []);
+
+  // 清理定时器
+  useEffect(() => {
+    return () => {
+      if (hideTimeout) {
+        clearTimeout(hideTimeout);
+      }
+    };
+  }, [hideTimeout]);
 
   // Load plugins in background after monitors are loaded
   useEffect(() => {
@@ -386,6 +467,8 @@ function App() {
                   key={name}
                   className={name === activeHud ? 'tab active' : 'tab'}
                   onClick={() => setActiveHud(name)}
+                  onMouseEnter={(e) => handlePluginHover(name, e)}
+                  onMouseLeave={handlePluginLeave}
                 >{name}</button>
               ))}
             </div>
@@ -520,6 +603,27 @@ function App() {
       </main>
 
       {toast && (<div className="toast">{toast}</div>)}
+      
+      {/* 插件信息悬停提示 */}
+      {hoveredPlugin && pluginInfo && (
+        <div 
+          className="plugin-tooltip"
+          style={{
+            position: 'fixed',
+            left: tooltipPosition.x,
+            top: tooltipPosition.y,
+            transform: 'translateX(-50%)',
+            zIndex: 1000,
+            pointerEvents: 'auto'
+          }}
+          onMouseEnter={handleTooltipEnter}
+          onMouseLeave={handleTooltipLeave}
+        >
+          <div className="tooltip-content">
+            <PluginInfoDisplay data={pluginInfo} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

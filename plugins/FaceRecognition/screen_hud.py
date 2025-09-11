@@ -9,25 +9,32 @@ import numpy as np
 from typing import List, Dict, Tuple, Optional
 import atexit
 
-_READY = False
-_VENV_DIR = None
-_VENV_SITE = None
-_FACE_ANALYZER = None
-_PROVIDERS = []
-_KNOWN_FACES = {}
-_KNOWN_FACE_NAMES = []
+class PluginState:
+    """FaceRecognition插件状态管理类"""
+    
+    def __init__(self):
+        self.ready = False
+        self.venv_dir = None
+        self.venv_site = None
+        self.face_analyzer = None
+        self.providers = []
+        self.known_faces = {}
+        self.known_face_names = []
+        
+        # Target tracking and temporal stability related variables
+        self.target_tracks = {}  # Store tracking targets: {track_id: {bbox, angle, name, confidence, last_seen, lost_frames}}
+        self.next_track_id = 1
+        self.locked_target = None  # Locked target ID
+        self.locked_target_name = None  # Locked target name
+        self.last_frame_time = 0
+        self.frame_interval = 0.033  # ~30fps
+        self.min_retention_time = 0.3  # Minimum retention time 300ms
+        self.max_lost_frames = 5  # Maximum lost frames
+        self.ema_alpha = 0.7  # EMA smoothing coefficient
+        self.iou_threshold = 0.3  # IoU matching threshold
 
-# New: Target tracking and temporal stability related variables
-_TARGET_TRACKS = {}  # Store tracking targets: {track_id: {bbox, angle, name, confidence, last_seen, lost_frames}}
-_NEXT_TRACK_ID = 1
-_LOCKED_TARGET = None  # Locked target ID
-_LOCKED_TARGET_NAME = None  # Locked target name
-_LAST_FRAME_TIME = 0
-_FRAME_INTERVAL = 0.033  # ~30fps
-_MIN_RETENTION_TIME = 0.3  # Minimum retention time 300ms
-_MAX_LOST_FRAMES = 5  # Maximum lost frames
-_EMA_ALPHA = 0.7  # EMA smoothing coefficient
-_IOU_THRESHOLD = 0.3  # IoU matching threshold
+# 全局插件状态实例
+_plugin_state = PluginState()
 
 def _calculate_iou(bbox1, bbox2):
     """Calculate IoU between two bounding boxes"""
@@ -58,25 +65,25 @@ def _calculate_iou(bbox1, bbox2):
 
 def _update_tracks(new_boxes, current_time):
     """Update tracking targets, implement target association and temporal stability"""
-    global _TARGET_TRACKS, _NEXT_TRACK_ID, _LOCKED_TARGET, _LOCKED_TARGET_NAME
+    state = _plugin_state
     
     # Clean up expired tracks
     expired_tracks = []
-    for track_id, track in _TARGET_TRACKS.items():
-        if current_time - track['last_seen'] > _MIN_RETENTION_TIME:
+    for track_id, track in state.target_tracks.items():
+        if current_time - track['last_seen'] > state.min_retention_time:
             expired_tracks.append(track_id)
     
     for track_id in expired_tracks:
-        del _TARGET_TRACKS[track_id]
-        if track_id == _LOCKED_TARGET:
-            _LOCKED_TARGET = None
-            _LOCKED_TARGET_NAME = None
+        del state.target_tracks[track_id]
+        if track_id == state.locked_target:
+            state.locked_target = None
+            state.locked_target_name = None
     
     # If no new faces detected, return stable results from previous frame
     if not new_boxes:
         stable_boxes = []
-        for track_id, track in _TARGET_TRACKS.items():
-            if track['lost_frames'] <= _MAX_LOST_FRAMES:
+        for track_id, track in state.target_tracks.items():
+            if track['lost_frames'] <= state.max_lost_frames:
                 # Use stable results from previous frame
                 stable_boxes.append([
                     track['bbox'][0], track['bbox'][1], 
@@ -90,17 +97,17 @@ def _update_tracks(new_boxes, current_time):
     matched_boxes = set()
     
     # Prioritize matching locked target
-    if _LOCKED_TARGET and _LOCKED_TARGET in _TARGET_TRACKS:
-        locked_track = _TARGET_TRACKS[_LOCKED_TARGET]
+    if state.locked_target and state.locked_target in state.target_tracks:
+        locked_track = state.target_tracks[state.locked_target]
         for i, box in enumerate(new_boxes):
             if i in matched_boxes:
                 continue
             x, y, w, h, angle, name, confidence = box
             iou = _calculate_iou([x, y, w, h], locked_track['bbox'])
-            if iou > _IOU_THRESHOLD:
+            if iou > state.iou_threshold:
                 # Update locked target
-                _update_track(_LOCKED_TARGET, box, current_time)
-                matched_tracks.add(_LOCKED_TARGET)
+                _update_track(state.locked_target, box, current_time)
+                matched_tracks.add(state.locked_target)
                 matched_boxes.add(i)
                 break
     
@@ -113,11 +120,11 @@ def _update_tracks(new_boxes, current_time):
         best_match_id = None
         best_iou = 0.0
         
-        for track_id, track in _TARGET_TRACKS.items():
+        for track_id, track in state.target_tracks.items():
             if track_id in matched_tracks:
                 continue
             iou = _calculate_iou([x, y, w, h], track['bbox'])
-            if iou > best_iou and iou > _IOU_THRESHOLD:
+            if iou > best_iou and iou > state.iou_threshold:
                 best_iou = iou
                 best_match_id = track_id
         
@@ -128,9 +135,9 @@ def _update_tracks(new_boxes, current_time):
             matched_boxes.add(i)
         else:
             # Create new track
-            track_id = _NEXT_TRACK_ID
-            _NEXT_TRACK_ID += 1
-            _TARGET_TRACKS[track_id] = {
+            track_id = state.next_track_id
+            state.next_track_id += 1
+            state.target_tracks[track_id] = {
                 'bbox': [x, y, w, h],
                 'angle': angle,
                 'name': name,
@@ -142,15 +149,15 @@ def _update_tracks(new_boxes, current_time):
             matched_boxes.add(i)
     
     # Update unmatched tracks
-    for track_id, track in _TARGET_TRACKS.items():
+    for track_id, track in state.target_tracks.items():
         if track_id not in matched_tracks:
             track['lost_frames'] += 1
     
     # Select output results: prioritize locked target, otherwise select best target
     output_boxes = []
-    if _LOCKED_TARGET and _LOCKED_TARGET in _TARGET_TRACKS:
-        track = _TARGET_TRACKS[_LOCKED_TARGET]
-        if track['lost_frames'] <= _MAX_LOST_FRAMES:
+    if state.locked_target and state.locked_target in state.target_tracks:
+        track = state.target_tracks[state.locked_target]
+        if track['lost_frames'] <= state.max_lost_frames:
             output_boxes.append([
                 track['bbox'][0], track['bbox'][1],
                 track['bbox'][2], track['bbox'][3],
@@ -159,8 +166,8 @@ def _update_tracks(new_boxes, current_time):
     else:
         # Select best target (sorted by confidence and size)
         available_tracks = []
-        for track_id, track in _TARGET_TRACKS.items():
-            if track['lost_frames'] <= _MAX_LOST_FRAMES:
+        for track_id, track in state.target_tracks.items():
+            if track['lost_frames'] <= state.max_lost_frames:
                 area = track['bbox'][2] * track['bbox'][3]
                 available_tracks.append((track_id, track, area, track['confidence']))
         
@@ -175,20 +182,20 @@ def _update_tracks(new_boxes, current_time):
             ])
             
             # Automatically lock best target
-            _LOCKED_TARGET = available_tracks[0][0]
-            _LOCKED_TARGET_NAME = best_track['name']
+            state.locked_target = available_tracks[0][0]
+            state.locked_target_name = best_track['name']
     
     return output_boxes
 
 def _update_track(track_id, box, current_time):
     """Update tracking target using EMA"""
-    global _TARGET_TRACKS
+    state = _plugin_state
     
     x, y, w, h, angle, name, confidence = box
-    track = _TARGET_TRACKS[track_id]
+    track = state.target_tracks[track_id]
     
     # EMA smooth update bbox
-    alpha = _EMA_ALPHA
+    alpha = state.ema_alpha
     track['bbox'] = [
         int(alpha * x + (1 - alpha) * track['bbox'][0]),
         int(alpha * y + (1 - alpha) * track['bbox'][1]),
@@ -238,15 +245,15 @@ def _plugin_dir():
 
 
 def _venv_paths():
-    global _VENV_DIR, _VENV_SITE
-    if _VENV_DIR and _VENV_SITE:
-        return _VENV_DIR, _VENV_SITE
+    state = _plugin_state
+    if state.venv_dir and state.venv_site:
+        return state.venv_dir, state.venv_site
     base = _plugin_dir()
     venv_dir = os.path.join(base, ".venv")
     # Windows venv site-packages
     site = os.path.join(venv_dir, "Lib", "site-packages") if os.name == "nt" else os.path.join(venv_dir, "lib", f"python{sys.version_info.major}.{sys.version_info.minor}", "site-packages")
-    _VENV_DIR, _VENV_SITE = venv_dir, site
-    return _VENV_DIR, _VENV_SITE
+    state.venv_dir, state.venv_site = venv_dir, site
+    return state.venv_dir, state.venv_site
 
 
 def _ensure_venv():
@@ -320,7 +327,7 @@ def _install_deps(venv_dir):
 
 def _setup_onnx_providers():
     """Setup ONNX Runtime execution providers with smart fallback strategy"""
-    global _PROVIDERS
+    state = _plugin_state
     
     try:
         import onnxruntime as ort
@@ -331,14 +338,14 @@ def _setup_onnx_providers():
         
         # Smart provider selection with fallback strategy
         if 'CUDAExecutionProvider' in available_providers:
-            _PROVIDERS = ['CUDAExecutionProvider', 'CPUExecutionProvider']
+            state.providers = ['CUDAExecutionProvider', 'CPUExecutionProvider']
             print("[FaceRecognition] Using CUDA acceleration")
         elif 'DmlExecutionProvider' in available_providers:
             # Try DirectML first, but be ready to fallback to CPU
-            _PROVIDERS = ['DmlExecutionProvider', 'CPUExecutionProvider']
+            state.providers = ['DmlExecutionProvider', 'CPUExecutionProvider']
             print("[FaceRecognition] Using DirectML acceleration with CPU fallback")
         else:
-            _PROVIDERS = ['CPUExecutionProvider']
+            state.providers = ['CPUExecutionProvider']
             print("[FaceRecognition] Using CPU execution")
             
         return True
@@ -349,7 +356,7 @@ def _setup_onnx_providers():
 
 def _ensure_imports_and_models():
     """Ensure insightface import and model loading with smart fallback"""
-    global _FACE_ANALYZER
+    state = _plugin_state
     
     try:
         import insightface
@@ -360,16 +367,16 @@ def _ensure_imports_and_models():
             return False
         
         # Lazy load model
-        if _FACE_ANALYZER is None:
+        if state.face_analyzer is None:
             print("[FaceRecognition] Loading insightface model...")
             
             # Try to load with current providers first
             try:
-                _FACE_ANALYZER = FaceAnalysis(
+                state.face_analyzer = FaceAnalysis(
                     name='buffalo_l',  # Use same model as screen-ghost for compatibility
-                    providers=_PROVIDERS
+                    providers=state.providers
                 )
-                _FACE_ANALYZER.prepare(ctx_id=0, det_size=(640, 640))  # Same size as screen-ghost
+                state.face_analyzer.prepare(ctx_id=0, det_size=(640, 640))  # Same size as screen-ghost
                 print("[FaceRecognition] insightface model loaded successfully with primary providers")
                 return True
             except Exception as e:
@@ -381,17 +388,17 @@ def _ensure_imports_and_models():
                 ]
                 
                 # If we had DirectML, try it alone first
-                if 'DmlExecutionProvider' in _PROVIDERS:
+                if 'DmlExecutionProvider' in state.providers:
                     fallback_providers.insert(0, ['DmlExecutionProvider'])
                 
                 for providers in fallback_providers:
                     try:
                         print(f"[FaceRecognition] Trying fallback providers: {providers}")
-                        _FACE_ANALYZER = FaceAnalysis(
+                        state.face_analyzer = FaceAnalysis(
                             name='buffalo_l',
                             providers=providers
                         )
-                        _FACE_ANALYZER.prepare(ctx_id=0, det_size=(640, 640))
+                        state.face_analyzer.prepare(ctx_id=0, det_size=(640, 640))
                         print(f"[FaceRecognition] Model loaded successfully with fallback providers: {providers}")
                         return True
                     except Exception as fallback_e:
@@ -411,7 +418,7 @@ def _ensure_imports_and_models():
 
 def _load_known_faces():
     """Load known face features"""
-    global _KNOWN_FACES, _KNOWN_FACE_NAMES
+    state = _plugin_state
     faces_dir = os.path.join(_plugin_dir(), "known_faces")
     if not os.path.exists(faces_dir):
         print(f"[FaceRecognition] Known_faces directory not found, creating: {faces_dir}")
@@ -426,22 +433,22 @@ def _load_known_faces():
         try:
             with open(features_file, 'rb') as f:
                 data = pickle.load(f)
-                _KNOWN_FACES = data.get('encodings', {})
-                _KNOWN_FACE_NAMES = data.get('names', [])
+                state.known_faces = data.get('encodings', {})
+                state.known_face_names = data.get('names', [])
             
-            print(f"[FaceRecognition] Successfully loaded from feature file: {len(_KNOWN_FACE_NAMES)} known faces")
-            for name in _KNOWN_FACE_NAMES:
-                feature_count = len(_KNOWN_FACES.get(name, []))
+            print(f"[FaceRecognition] Successfully loaded from feature file: {len(state.known_face_names)} known faces")
+            for name in state.known_face_names:
+                feature_count = len(state.known_faces.get(name, []))
                 print(f"[FaceRecognition]   - {name}: {feature_count} features")
             
         except Exception as e:
             print(f"[FaceRecognition] Failed to load feature file: {e}")
             print("[FaceRecognition] Will regenerate feature file")
-            _KNOWN_FACES = {}
-            _KNOWN_FACE_NAMES = []
+            state.known_faces = {}
+            state.known_face_names = []
     
     # If no feature file or loading failed, generate from images
-    if not _KNOWN_FACES:
+    if not state.known_faces:
         print("[FaceRecognition] Starting to generate face features from images...")
         _generate_face_features(faces_dir)
     else:
@@ -450,9 +457,9 @@ def _load_known_faces():
 
 def _generate_face_features(faces_dir):
     """Generate face features from images"""
-    global _KNOWN_FACES, _KNOWN_FACE_NAMES
+    state = _plugin_state
     
-    if _FACE_ANALYZER is None:
+    if state.face_analyzer is None:
         print("[FaceRecognition] Face analyzer not initialized, cannot generate features")
         return
     
@@ -490,7 +497,7 @@ def _generate_face_features(faces_dir):
                     img_array = np.array(rgb_img)
                     
                     # Detect faces and extract features
-                    faces = _FACE_ANALYZER.get(img_array)
+                    faces = state.face_analyzer.get(img_array)
                     if faces:
                         # Get first detected face
                         face = faces[0]
@@ -506,8 +513,8 @@ def _generate_face_features(faces_dir):
                     print(f"[FaceRecognition] {img_file}: Processing failed - {e}")
         
         if encodings:
-            _KNOWN_FACES[person_name] = encodings
-            _KNOWN_FACE_NAMES.append(person_name)
+            state.known_faces[person_name] = encodings
+            state.known_face_names.append(person_name)
             successful_person_dirs += 1
             print(f"[FaceRecognition] {person_name}: Successfully extracted {len(encodings)}/{image_count} features")
         else:
@@ -516,15 +523,15 @@ def _generate_face_features(faces_dir):
     print(f"[FaceRecognition] Feature generation completed: {successful_person_dirs}/{total_person_dirs} directories successful")
     
     # Save features to file
-    if _KNOWN_FACES:
+    if state.known_faces:
         features_file = os.path.join(faces_dir, "face_features.pkl")
         try:
             with open(features_file, 'wb') as f:
                 pickle.dump({
-                    'encodings': _KNOWN_FACES,
-                    'names': _KNOWN_FACE_NAMES
+                    'encodings': state.known_faces,
+                    'names': state.known_face_names
                 }, f)
-            print(f"[FaceRecognition] Saved {len(_KNOWN_FACE_NAMES)} known face features to file")
+            print(f"[FaceRecognition] Saved {len(state.known_face_names)} known face features to file")
         except Exception as e:
             print(f"[FaceRecognition] Failed to save feature file: {e}")
     else:
@@ -533,7 +540,8 @@ def _generate_face_features(faces_dir):
 
 def _detect_and_recognize_faces(image_dict, scale=1.0, min_face=48, max_face=1024):
     """Detect and recognize faces"""
-    if _FACE_ANALYZER is None:
+    state = _plugin_state
+    if state.face_analyzer is None:
         return []
     
     width = int(image_dict.get("width", 0))
@@ -567,7 +575,7 @@ def _detect_and_recognize_faces(image_dict, scale=1.0, min_face=48, max_face=102
         inv = 1.0
     
     # Use insightface to detect faces
-    faces = _FACE_ANALYZER.get(working_img)
+    faces = state.face_analyzer.get(working_img)
     
     # If no faces detected, return empty result
     if not faces:
@@ -599,12 +607,12 @@ def _detect_and_recognize_faces(image_dict, scale=1.0, min_face=48, max_face=102
         recognized_name = None
         confidence = 0.0
         
-        if _KNOWN_FACES and hasattr(face, 'embedding') and face.embedding is not None:
+        if state.known_faces and hasattr(face, 'embedding') and face.embedding is not None:
             # Compare with known face features
             best_match = None
             best_distance = float('inf')
             
-            for name, encodings in _KNOWN_FACES.items():
+            for name, encodings in state.known_faces.items():
                 for encoding in encodings:
                     if len(encoding) == len(face.embedding):
                         # Calculate cosine similarity distance
@@ -671,7 +679,7 @@ def _detect_and_recognize_faces(image_dict, scale=1.0, min_face=48, max_face=102
 
 def _simple_smooth_faces(faces, current_time):
     """Simple face smoothing for performance - replaces complex temporal stability"""
-    global _TARGET_TRACKS, _NEXT_TRACK_ID
+    state = _plugin_state
     
     if not faces:
         return []
@@ -682,10 +690,10 @@ def _simple_smooth_faces(faces, current_time):
         x, y, w, h, angle, name, confidence = face
         
         # Simple smoothing: if we have a previous face, smooth the position
-        if _TARGET_TRACKS:
+        if state.target_tracks:
             # Use the first track for simple smoothing
-            track_id = list(_TARGET_TRACKS.keys())[0]
-            track = _TARGET_TRACKS[track_id]
+            track_id = list(state.target_tracks.keys())[0]
+            track = state.target_tracks[track_id]
             
             # Simple EMA smoothing
             alpha = 0.8  # Higher alpha for more responsive movement
@@ -704,9 +712,9 @@ def _simple_smooth_faces(faces, current_time):
             return [[smoothed_x, smoothed_y, smoothed_w, smoothed_h, angle, name, confidence]]
         else:
             # First detection, create a simple track
-            track_id = _NEXT_TRACK_ID
-            _NEXT_TRACK_ID += 1
-            _TARGET_TRACKS[track_id] = {
+            track_id = state.next_track_id
+            state.next_track_id += 1
+            state.target_tracks[track_id] = {
                 'x': x, 'y': y, 'w': w, 'h': h,
                 'angle': angle, 'name': name, 'confidence': confidence,
                 'last_seen': current_time
@@ -719,23 +727,23 @@ def _simple_smooth_faces(faces, current_time):
 
 def _cleanup_resources():
     """Clean up plugin resources"""
-    global _FACE_ANALYZER, _KNOWN_FACES, _KNOWN_FACE_NAMES
+    state = _plugin_state
     
     try:
         # Clean up insightface model
-        if _FACE_ANALYZER is not None:
+        if state.face_analyzer is not None:
             # Try to release model resources
-            if hasattr(_FACE_ANALYZER, 'release'):
-                _FACE_ANALYZER.release()
-            _FACE_ANALYZER = None
+            if hasattr(state.face_analyzer, 'release'):
+                state.face_analyzer.release()
+            state.face_analyzer = None
             print("[FaceRecognition] insightface model released")
         
         # Clean up feature data in memory
-        _KNOWN_FACES.clear()
-        _KNOWN_FACE_NAMES.clear()
+        state.known_faces.clear()
+        state.known_face_names.clear()
         
         # Clean up ONNX providers
-        _PROVIDERS.clear()
+        state.providers.clear()
         
         print("[FaceRecognition] Resource cleanup completed")
         
@@ -743,9 +751,13 @@ def _cleanup_resources():
         print(f"[FaceRecognition] Error during resource cleanup: {e}")
 
 
-def oninit():
-    """Plugin initialization function"""
-    global _READY
+def plugin_init() -> bool:
+    """插件初始化函数
+    
+    Returns:
+        bool: 初始化是否成功
+    """
+    state = _plugin_state
     try:
         print("[FaceRecognition] Starting plugin initialization...")
         venv_dir, _ = _ensure_venv()
@@ -756,7 +768,7 @@ def oninit():
             sys.path.insert(0, site)
         _ensure_imports_and_models()
         _load_known_faces()
-        _READY = True
+        state.ready = True
         print("[FaceRecognition] Plugin initialized successfully")
         
         # Register cleanup function on exit
@@ -769,7 +781,7 @@ def oninit():
             print("[FaceRecognition] Virtual environment init failed, trying system packages...")
             _ensure_imports_and_models()
             _load_known_faces()
-            _READY = True
+            state.ready = True
             print("[FaceRecognition] Plugin initialized successfully (using system packages)")
             
             # Register cleanup function on exit
@@ -777,39 +789,44 @@ def oninit():
             
             return True
         except Exception:
-            _READY = False
+            state.ready = False
             print(f"[FaceRecognition] Plugin initialization failed: {e}")
             return False
 
 
-def is_ready():
-    """Check if plugin is ready"""
-    return _READY
-
-
-def interval():
-    """Return plugin polling interval (milliseconds)
-    
-    This interface is read by Rust backend to set monitoring thread polling interval.
-    If this interface is missing or read fails, backend will not sleep.
+def plugin_ready() -> bool:
+    """检查插件是否准备就绪
     
     Returns:
-        int: Polling interval in milliseconds
+        bool: 插件是否准备就绪
     """
-    return 0  # FaceRecognition plugin uses 0ms polling interval
+    return _plugin_state.ready
 
 
-def on_screenshot(image):
-    """Process screenshot data, detect and recognize faces
+def plugin_interval() -> int:
+    """返回插件轮询间隔（毫秒）
+    
+    此接口由Rust后端读取以设置监控线程轮询间隔。
+    如果此接口缺失或读取失败，后端将不会休眠。
+    
+    Returns:
+        int: 轮询间隔（毫秒）
+    """
+    return 0  # FaceRecognition插件使用0ms轮询间隔
+
+
+def plugin_process(image) -> str:
+    """处理截图数据，检测和识别人脸
     
     Args:
-        image: Screenshot data dictionary from Rust, containing width, height, data(bytes)
+        image: 来自Rust的截图数据字典，包含width, height, data(bytes)
     
     Returns:
-        str: JSON string containing detected face coordinates, names and confidence information
+        str: JSON字符串，包含检测到的人脸坐标、姓名和置信度信息
     """
+    state = _plugin_state
     try:
-        if not _READY:
+        if not state.ready:
             return json.dumps([])
         
         _ensure_imports_and_models()
@@ -818,13 +835,12 @@ def on_screenshot(image):
         current_time = time.time()
         
         # Frame rate control: limit detection frequency to 10fps
-        global _LAST_FRAME_TIME
-        if current_time - _LAST_FRAME_TIME < 0.1:  # 100ms interval
+        if current_time - state.last_frame_time < 0.1:  # 100ms interval
             # Return stable results from previous frame
             stable_boxes = _update_tracks([], current_time)
             return json.dumps(_to_serializable(stable_boxes))
         
-        _LAST_FRAME_TIME = current_time
+        state.last_frame_time = current_time
         
         # Detect faces
         detect_start = time.time()
@@ -845,7 +861,7 @@ def on_screenshot(image):
         return json.dumps(_to_serializable(stable_boxes))
         
     except Exception as e:
-        print(f"[FaceRecognition] on_screenshot error: {e}")
+        print(f"[FaceRecognition] plugin_process error: {e}")
         # Return stable results from previous frame on exception, not empty array
         try:
             current_time = time.time()
@@ -855,12 +871,63 @@ def on_screenshot(image):
             return json.dumps([])
 
 
-def ondestroy():
-    """Plugin destruction function"""
+def plugin_cleanup() -> bool:
+    """插件清理函数
+    
+    Returns:
+        bool: 清理是否成功
+    """
     try:
         _cleanup_resources()
         print("[FaceRecognition] Plugin destruction completed")
         return True
     except Exception as e:
-        print(f"[FaceRecognition] ondestroy error: {e}")
+        print(f"[FaceRecognition] plugin_cleanup error: {e}")
         return False
+
+
+def plugin_info() -> str:
+    """返回插件信息
+    
+    Returns:
+        str: JSON字符串，包含插件的基本信息
+    """
+    state = _plugin_state
+    info = {
+        "name": "FaceRecognition",
+        "version": "1.0.0",
+        "description": "人脸识别插件，基于insightface实现高精度人脸检测和识别",
+        "author": "Screen HUD Team",
+        "features": [
+            "实时人脸检测",
+            "已知人脸识别",
+            "目标跟踪和稳定性",
+            "GPU/CPU自适应加速",
+            "虚拟环境管理"
+        ],
+        "status": {
+            "ready": state.ready,
+            "face_analyzer_loaded": state.face_analyzer is not None,
+            "known_faces_count": len(state.known_face_names),
+            "providers": state.providers,
+            "tracking_targets": len(state.target_tracks)
+        },
+        "configuration": {
+            "model": "buffalo_l",
+            "detection_scale": 0.5,
+            "min_face_size": 48,
+            "max_face_size": 1024,
+            "recognition_threshold": 0.5,
+            "frame_rate_limit": "10fps",
+            "tracking_enabled": True
+        },
+        "requirements": [
+            "insightface>=0.7.3",
+            "onnxruntime-gpu>=1.16.0",
+            "opencv-python-headless>=4.8",
+            "numpy>=1.24",
+            "Pillow>=10.0"
+        ],
+        "tags": ["face-recognition", "computer-vision", "ai", "tracking", "gpu-accelerated"]
+    }
+    return json.dumps(info, ensure_ascii=False, indent=2)
