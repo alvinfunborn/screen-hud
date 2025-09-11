@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FaceRecognition Overlay</title>
+    <style>
+        body {
+            background: transparent;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            pointer-events: none;
+            width: 100vw;
+            height: 100vh;
+            position: fixed;
+            top: 0;
+            left: 0;
+        }
+        
+        #face-canvas {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100vw;
+            height: 100vh;
+            pointer-events: none;
+            z-index: 9998;
+            display: none; /* 默认隐藏，只在有人脸时显示 */
+        }
+        
+        #debug-info {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            color: white;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 5px;
+            font-size: 12px;
+            z-index: 10000;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="face-canvas"></canvas>
+    <div id="debug-info"></div>
+    
+    <script>
+        // 全局变量
+        let faceCanvas, faceCtx;
+        let isRunning = false;
+        
+        // 新增：人脸覆盖留存机制，防止频闪
+        let displayedFaceData = []; // 当前显示的人脸数据
+        let lastFaceUpdateTime = 0; // 最后更新人脸数据的时间
+        const FACE_RETENTION_TIME = 300; // 300ms 留存时间
+        let faceRetentionTimer = null; // 留存定时器
+        
+        // 合帧机制：仅保留最新一帧，避免排队渲染
+        let __latestFaceData = null;
+        let __rafScheduled = false;
+        
+        // 新增：马赛克图片缓存
+        let mosaicImage = null;
+        let mosaicImageLoaded = false;
+        
+        // 初始化 Canvas - 修复透明度问题
+        function initCanvas() {
+            faceCanvas = document.getElementById('face-canvas');
+            faceCtx = faceCanvas.getContext('2d', { alpha: true }); // 启用透明度
+            
+            // 设置 Canvas 尺寸和 DPI
+            function resizeCanvas() {
+                const dpr = window.devicePixelRatio || 1;
+                const w = document.documentElement.clientWidth;
+                const h = document.documentElement.clientHeight;
+                faceCanvas.width = Math.floor(w * dpr);
+                faceCanvas.height = Math.floor(h * dpr);
+                faceCanvas.style.width = w + 'px';
+                faceCanvas.style.height = h + 'px';
+                faceCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                faceCtx.imageSmoothingEnabled = false; // 保持像素清晰
+                
+                // 清除Canvas背景
+                faceCtx.clearRect(0, 0, faceCanvas.width, faceCanvas.height);
+            }
+            
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+            
+            console.log('FaceRecognition: Canvas initialized with alpha enabled');
+        }
+        
+        // 清除 Canvas
+        function clearCanvas() {
+            const w = faceCanvas.width / (window.devicePixelRatio || 1);
+            const h = faceCanvas.height / (window.devicePixelRatio || 1);
+            faceCtx.clearRect(0, 0, w, h);
+        }
+        
+        // 加载马赛克图片
+        function loadMosaicImage() {
+            if (mosaicImageLoaded) return Promise.resolve();
+            
+            return new Promise((resolve, reject) => {
+                mosaicImage = new Image();
+                mosaicImage.crossOrigin = 'anonymous'; // 允许跨域
+                
+                mosaicImage.onload = () => {
+                    mosaicImageLoaded = true;
+                    console.log('FaceRecognition: 马赛克图片加载成功，尺寸:', mosaicImage.width, 'x', mosaicImage.height);
+                    resolve();
+                };
+                
+                mosaicImage.onerror = (error) => {
+                    console.error('FaceRecognition: 马赛克图片加载失败:', error);
+                    console.warn('FaceRecognition: 使用默认样式');
+                    mosaicImage = null;
+                    mosaicImageLoaded = false;
+                    resolve();
+                };
+                
+                mosaicImage.src = './mosaic.png';
+                // 使用 base64 编码的马赛克图片
+                // mosaicImage.src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAG0lEQVR4nGNISUk5ceIEJsmAVTQlJYVhUOoAAPVNcIFaB/V/AAAAAElFTkSuQmCC';
+            });
+        }
+        
+        // 在 Canvas 上绘制人脸覆盖
+        function drawFacesOnCanvas(faceData) {
+            if (!faceData || !Array.isArray(faceData) || faceData.length === 0) {
+                clearCanvas();
+                faceCanvas.style.display = 'none'; // 没有人脸时隐藏Canvas
+                return;
+            }
+            
+            // 有人脸时显示Canvas
+            faceCanvas.style.display = 'block';
+            
+            // 清除整个 Canvas
+            clearCanvas();
+            
+            // 绘制每个人脸
+            faceData.forEach((face, index) => {
+                if (Array.isArray(face) && face.length >= 5) {
+                    const [x, y, width, height, angle, name, confidence] = face;
+                    
+                    console.log(`FaceRecognition: 人脸${index + 1}:`, {
+                        x, y, width, height, angle, name, confidence
+                    });
+                    
+                    // 扩大矩形大小到1.8倍
+                    const expandedWidth = width * 1.8;
+                    const expandedHeight = height * 1.8;
+                    const expandedX = x - (expandedWidth - width) / 2;
+                    const expandedY = y - (expandedHeight - height) / 2;
+                    
+                    // 在 Canvas 上绘制
+                    drawFaceAreaOnCanvas(expandedX, expandedY, expandedWidth, expandedHeight, angle, name, confidence);
+                }
+            });
+        }
+        
+        // 在 Canvas 上绘制单个人脸区域
+        function drawFaceAreaOnCanvas(x, y, width, height, angle, name, confidence) {
+            const ctx = faceCtx;
+            
+            // 保存当前上下文
+            ctx.save();
+            
+            // 计算裁剪区域
+            const canvasWidth = faceCanvas.width / (window.devicePixelRatio || 1);
+            const canvasHeight = faceCanvas.height / (window.devicePixelRatio || 1);
+            const ix1 = Math.max(0, x);
+            const iy1 = Math.max(0, y);
+            const ix2 = Math.min(canvasWidth, x + width);
+            const iy2 = Math.min(canvasHeight, y + height);
+            
+            if (ix2 <= ix1 || iy2 <= iy1) {
+                ctx.restore();
+                return; // 完全在可视区域外
+            }
+            
+            // 设置裁剪区域
+            ctx.beginPath();
+            ctx.rect(ix1, iy1, ix2 - ix1, iy2 - iy1);
+            ctx.clip();
+            
+            // 计算中心点
+            const centerX = x + width / 2;
+            const centerY = y + height / 2;
+            
+            // 绘制马赛克图片
+            if (mosaicImage && mosaicImageLoaded && mosaicImage.complete) {
+                try {
+                    // 保存上下文状态
+                    ctx.save();
+                    
+                    // 应用旋转变换
+                    if (angle && Math.abs(angle) > 1.0) {
+                        const angleRad = -angle * Math.PI / 180; // 取反角度
+                        ctx.translate(centerX, centerY);
+                        ctx.rotate(angleRad);
+                        ctx.translate(-width/2, -height/2);
+                        
+                        // 在旋转后的坐标系中绘制图片
+                        ctx.drawImage(mosaicImage, 0, 0, width, height);
+                    } else {
+                        // 不旋转，直接绘制
+                        ctx.drawImage(mosaicImage, x, y, width, height);
+                    }
+                    
+                    // 恢复上下文状态
+                    ctx.restore();
+                } catch (drawError) {
+                    console.error('FaceRecognition: 图片绘制失败:', drawError);
+                }
+            }
+            
+            // 绘制文字（不绘制边框）
+            
+            if (name && name !== 'Unknown') {
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+                ctx.font = '14px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(name, centerX, y - 10);
+            }
+            
+            // 恢复上下文
+            ctx.restore();
+        }
+        
+        // 合帧应用：仅保留最新一帧，避免排队渲染
+        function applyFaces(faceData) {
+            __latestFaceData = faceData;
+            if (!__rafScheduled) {
+                __rafScheduled = true;
+                requestAnimationFrame(() => {
+                    __rafScheduled = false;
+                    if (__latestFaceData) {
+                        const data = __latestFaceData;
+                        __latestFaceData = null;
+                        drawFacesOnCanvas(data);
+                    }
+                });
+            }
+        }
+        
+        // 处理人脸数据
+        function handleFaceData(faceData) {
+            try {
+                console.log('FaceRecognition: 处理人脸数据:', faceData);
+                
+                // 新增：人脸覆盖留存机制，防止频闪
+                if (faceData.length > 0) {
+                    // 有新的人脸数据，立即更新显示
+                    displayedFaceData = faceData;
+                    lastFaceUpdateTime = Date.now();
+                    
+                    // 清除之前的留存定时器
+                    if (faceRetentionTimer) {
+                        clearTimeout(faceRetentionTimer);
+                        faceRetentionTimer = null;
+                    }
+                    
+                    // 使用合帧机制应用人脸数据
+                    applyFaces(faceData);
+                    
+                } else {
+                    // 没有检测到人脸，延迟清除覆盖
+                    const currentTime = Date.now();
+                    const timeSinceLastUpdate = currentTime - lastFaceUpdateTime;
+                    
+                    if (timeSinceLastUpdate >= FACE_RETENTION_TIME) {
+                        // 超过留存时间，立即清除覆盖
+                        console.log('FaceRecognition: 超过留存时间，清除人脸覆盖');
+                        applyFaces([]);
+                        displayedFaceData = [];
+                    } else {
+                        // 在留存时间内，保持现有覆盖
+                        const remainingTime = FACE_RETENTION_TIME - timeSinceLastUpdate;
+                        console.log(`FaceRecognition: 在留存时间内，${remainingTime}ms 后清除人脸覆盖`);
+                        
+                        // 设置定时器延迟清除
+                        faceRetentionTimer = setTimeout(() => {
+                            console.log('FaceRecognition: 留存时间结束，清除人脸覆盖');
+                            applyFaces([]);
+                            displayedFaceData = [];
+                            faceRetentionTimer = null;
+                        }, remainingTime);
+                    }
+                }
+                
+            } catch (error) {
+                console.error('FaceRecognition: 处理人脸数据失败:', error);
+            }
+        }
+        
+        // 更新调试信息
+        function updateDebugInfo() {
+            const debugDiv = document.getElementById('debug-info');
+            if (debugDiv) {
+                const info = [
+                    `Faces: ${displayedFaceData.length}`,
+                    `Last Update: ${lastFaceUpdateTime ? new Date(lastFaceUpdateTime).toLocaleTimeString() : 'Never'}`,
+                    `Retention Timer: ${faceRetentionTimer ? 'Active' : 'Inactive'}`,
+                    `Canvas Size: ${faceCanvas.width}x${faceCanvas.height}`,
+                    `DPR: ${window.devicePixelRatio || 1}`,
+                    `Mosaic Image: ${mosaicImageLoaded ? 'Loaded' : 'Not Loaded'}`
+                ].join(' | ');
+                debugDiv.textContent = info;
+            }
+        }
+        
+        // 监听来自 Rust 的消息
+        function setupMessageListener() {
+            // 设置全局消息分发器，供后端调用
+            window.__SCREEN_HUD_DELIVER = function(data) {
+                console.log('FaceRecognition: 收到后端消息 (__SCREEN_HUD_DELIVER):', data);
+                // 后端发送的是二维数组：[[x,y,w,h,angle,name,conf], ...]
+                if (data && Array.isArray(data)) {
+                    handleFaceData(data);
+                }
+            };
+            
+            // 监听 postMessage 事件（备用方案）
+            window.addEventListener('message', (event) => {
+                console.log('FaceRecognition: 收到 postMessage:', event.data);
+                // 后端发送的是二维数组：[[x,y,w,h,angle,name,conf], ...]
+                if (event.data && Array.isArray(event.data)) {
+                    handleFaceData(event.data);
+                }
+            });
+            
+            // 监听 Tauri 事件（如果可用）
+            if (window.tauri && window.tauri.listen) {
+                window.tauri.listen('face-data', (event) => {
+                    console.log('FaceRecognition: 收到 Tauri 事件:', event.payload);
+                    const faceData = event.payload;
+                    // 后端发送的是二维数组：[[x,y,w,h,angle,name,conf], ...]
+                    if (faceData && Array.isArray(faceData)) {
+                        handleFaceData(faceData);
+                    }
+                });
+                console.log('FaceRecognition: Tauri message listener setup');
+            }
+            
+            console.log('FaceRecognition: 消息监听器设置完成');
+        }
+        
+        // 初始化
+        async function init() {
+            console.log('FaceRecognition: 开始初始化...');
+            
+            // 初始化 Canvas
+            initCanvas();
+            
+            // 加载马赛克图片
+            await loadMosaicImage();
+            
+            // 设置消息监听
+            setupMessageListener();
+            
+            // 启动调试信息更新
+            setInterval(updateDebugInfo, 1000);
+            
+            console.log('FaceRecognition: 初始化完成');
+        }
+        
+        // 页面加载完成后初始化
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>

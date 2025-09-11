@@ -33,16 +33,42 @@ export default defineConfig({
                 return;
               }
               const types: Record<string, string> = {
+                // JavaScript
                 ".js": "application/javascript",
                 ".mjs": "application/javascript",
+                ".ts": "application/javascript",
+                ".tsx": "application/javascript",
+                ".jsx": "application/javascript",
+                
+                // CSS
                 ".css": "text/css",
+                ".scss": "text/css",
+                ".sass": "text/css",
+                ".less": "text/css",
+                
+                // 数据格式
                 ".json": "application/json",
+                ".xml": "application/xml",
+                ".yaml": "application/x-yaml",
+                ".yml": "application/x-yaml",
+                ".toml": "application/toml",
+                
+                // 图片
                 ".svg": "image/svg+xml",
                 ".png": "image/png",
                 ".jpg": "image/jpeg",
                 ".jpeg": "image/jpeg",
                 ".gif": "image/gif",
                 ".webp": "image/webp",
+                ".bmp": "image/bmp",
+                ".ico": "image/x-icon",
+                ".tiff": "image/tiff",
+                ".tif": "image/tiff",
+                
+                // 字体
+                ".woff": "font/woff",
+                ".woff2": "font/woff2",
+                ".ttf": "font/ttf",
               };
               res.setHeader("Content-Type", types[ext] || "application/octet-stream");
               res.end(fs.readFileSync(filePath));

@@ -67,6 +67,11 @@ function App() {
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({ width: 800, height: 400 });
   const imageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [toast, setToast] = useState<string>("");
+  
+  // 新增：插件标签滚动相关状态
+  const [canScrollLeft, setCanScrollLeft] = useState<boolean>(false);
+  const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
+  const pluginTabsRef = useRef<HTMLDivElement | null>(null);
 
   // 计算当前运行中的显示器集合（用于兼容现有逻辑）
   const runningSet = new Set(Object.keys(monitorPlugins).map(Number));
@@ -100,8 +105,18 @@ function App() {
   // Load monitors on component mount
   useEffect(() => {
     loadMonitors();
-    loadPlugins();
   }, []);
+
+  // Load plugins in background after monitors are loaded
+  useEffect(() => {
+    if (monitors.length > 0) {
+      // 延迟加载插件，避免阻塞主界面
+      const timer = setTimeout(() => {
+        loadPlugins();
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [monitors.length]);
 
   const loadPlugins = async () => {
     try {
@@ -292,6 +307,56 @@ function App() {
   const offsetX = (viewportSize.width - scaledTotalWidth) / 2;
   const offsetY = (viewportSize.height - scaledTotalHeight) / 2;
 
+  // 新增：检查滚动状态
+  const checkScrollState = () => {
+    const tabsContainer = pluginTabsRef.current;
+    if (!tabsContainer) return;
+    
+    setCanScrollLeft(tabsContainer.scrollLeft > 0);
+    setCanScrollRight(
+      tabsContainer.scrollLeft < tabsContainer.scrollWidth - tabsContainer.clientWidth
+    );
+  };
+
+  // 新增：滚动到指定方向
+  const scrollTabs = (direction: 'left' | 'right') => {
+    const tabsContainer = pluginTabsRef.current;
+    if (!tabsContainer) return;
+    
+    const scrollAmount = 200; // 每次滚动的像素数
+    const newScrollLeft = direction === 'left' 
+      ? tabsContainer.scrollLeft - scrollAmount
+      : tabsContainer.scrollLeft + scrollAmount;
+    
+    tabsContainer.scrollTo({
+      left: newScrollLeft,
+      behavior: 'smooth'
+    });
+  };
+
+  // 新增：监听滚动事件以更新箭头状态
+  useEffect(() => {
+    const tabsContainer = pluginTabsRef.current;
+    if (!tabsContainer) return;
+    
+    checkScrollState();
+    tabsContainer.addEventListener('scroll', checkScrollState);
+    
+    return () => {
+      tabsContainer.removeEventListener('scroll', checkScrollState);
+    };
+  }, [plugins]);
+
+  // 新增：监听窗口大小变化以更新滚动状态
+  useEffect(() => {
+    const handleResize = () => {
+      setTimeout(checkScrollState, 100); // 延迟检查，确保DOM更新完成
+    };
+    
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   return (
     <div className="app">
       <PythonInstallationProgress />
@@ -301,14 +366,41 @@ function App() {
         {/* 自定义标题栏：左标题 + 中间 Tabs + 右侧窗口按钮 */}
         <div className="titlebar">
           <div className="title">Screen HUD</div>
-          <div className="plugin-tabs">
-            {plugins.map((name: any) => (
-              <button
-                key={name}
-                className={name === activeHud ? 'tab active' : 'tab'}
-                onClick={() => setActiveHud(name)}
-              >{name}</button>
-            ))}
+          <div className="plugin-tabs-container">
+            {/* 左滚动箭头 */}
+            {canScrollLeft && (
+              <button 
+                className="scroll-arrow scroll-left"
+                onClick={() => scrollTabs('left')}
+                aria-label="向左滚动"
+                title="向左滚动"
+              >
+                ‹
+              </button>
+            )}
+            
+            {/* 插件标签区域 */}
+            <div className="plugin-tabs" ref={pluginTabsRef}>
+              {plugins.map((name: any) => (
+                <button
+                  key={name}
+                  className={name === activeHud ? 'tab active' : 'tab'}
+                  onClick={() => setActiveHud(name)}
+                >{name}</button>
+              ))}
+            </div>
+            
+            {/* 右滚动箭头 */}
+            {canScrollRight && (
+              <button 
+                className="scroll-arrow scroll-right"
+                onClick={() => scrollTabs('right')}
+                aria-label="向右滚动"
+                title="向右滚动"
+              >
+                ›
+              </button>
+            )}
           </div>
           <div className="window-controls">
             <button className="win-btn minimize" onClick={handleMinimize} aria-label="Minimize">–</button>

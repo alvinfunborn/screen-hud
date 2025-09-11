@@ -104,6 +104,20 @@ html, body, #root {
 }
 
 /* 顶部插件标签（浏览器风格） */
+.plugin-tabs-container {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  padding: 0 4px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  margin: 0 8px 0;
+  -webkit-app-region: drag; /* 整条区域可拖拽窗体 */
+  position: relative;
+}
+
 .plugin-tabs {
   display: flex;
   align-items: flex-end;
@@ -114,10 +128,108 @@ html, body, #root {
   background: transparent;
   border: none;
   border-radius: 0;
-  margin: 0 8px 0;
   overflow-x: auto;
   overflow-y: hidden;
-  -webkit-app-region: drag; /* 整条区域可拖拽窗体 */
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE and Edge */
+  flex: 1;
+  min-width: 0; /* 允许flex子项收缩 */
+}
+
+/* 隐藏滚动条 */
+.plugin-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* 滚动箭头样式 */
+.scroll-arrow {
+  appearance: none;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e5e7eb;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 18px;
+  font-weight: bold;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+  -webkit-app-region: no-drag; /* 按钮区域可点击 */
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.scroll-arrow:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+  opacity: 1;
+  transform: scale(1.05);
+}
+
+.scroll-arrow:active {
+  background: rgba(255, 255, 255, 0.25);
+  transform: scale(0.95);
+}
+
+.scroll-arrow:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+}
+
+/* 滚动箭头动画 */
+.scroll-arrow.scroll-left {
+  animation: slideInLeft 0.3s ease-out;
+}
+
+.scroll-arrow.scroll-right {
+  animation: slideInRight 0.3s ease-out;
+}
+
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-10px) scale(0.8);
+  }
+  to {
+    opacity: 0.8;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translateX(10px) scale(0.8);
+  }
+  to {
+    opacity: 0.8;
+    transform: translateX(0) scale(1);
+  }
+}
+
+/* 响应式设计：小屏幕时调整箭头大小 */
+@media (max-width: 768px) {
+  .scroll-arrow {
+    width: 24px;
+    height: 24px;
+    font-size: 16px;
+  }
+  
+  .plugin-tabs-container {
+    gap: 2px;
+  }
+}
+
+/* 响应式设计：极小屏幕时隐藏箭头文字提示 */
+@media (max-width: 480px) {
+  .scroll-arrow {
+    width: 22px;
+    height: 22px;
+    font-size: 14px;
+  }
 }
 
 .plugin-tabs .tab {
@@ -135,6 +247,7 @@ html, body, #root {
   display: flex;
   align-items: center;
   height: calc(100% - 6px);
+  flex-shrink: 0; /* 防止标签被压缩 */
 }
 
 .plugin-tabs .tab:hover {

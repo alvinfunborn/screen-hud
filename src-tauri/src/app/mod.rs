@@ -73,15 +73,16 @@ pub fn run() {
         autostart::set_auto_start(&app_handle).expect("Failed to setup auto start");
         info!("[✓] auto start setup");
 
-        // 1) 同步加载插件（仅注册）
-        {
+        // 1) 异步加载插件（仅注册）
+        std::thread::spawn(move || {
             let dirs = crate::plugin::plugin_state::candidate_plugins_dirs();
             info!("[plugins] scan candidates: {:?}", dirs);
-        }
-        match crate::plugin::load_all_plugins() {
-            Ok(list) => info!("[✓] plugins loaded (registered): {:?}", list),
-            Err(e) => error!("load_all_plugins failed: {}", e),
-        }
+            
+            match crate::plugin::load_all_plugins() {
+                Ok(list) => info!("[✓] plugins loaded (registered): {:?}", list),
+                Err(e) => error!("load_all_plugins failed: {}", e),
+            }
+        });
         
         // 1.5) 预创建所有显示器的overlay窗口
         info!("[overlay] Starting pre-creation of overlay windows for all monitors...");
@@ -96,12 +97,18 @@ pub fn run() {
             }
         }
 
-        // 2) 异步最小 Python 环境初始化 -> 初始化插件
+        // 2) 异步最小 Python 环境初始化 -> 异步初始化插件
         let _ = std::thread::spawn(move || {
-            if let Err(e) = python_env::initialize_python_environment() {
-                error!("python env init failed: {}", e);
+            // 启动异步初始化（非阻塞）
+            if let Err(e) = python_env::initialize_python_environment_async() {
+                error!("python env async init failed: {}", e);
             } else {
-                info!("[✓] python env minimal initialized");
+                info!("[✓] python env async initialization started");
+                
+                // 等待一小段时间让 Python 环境初始化开始
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                
+                // 启动插件初始化
                 crate::plugin::init_all_plugins();
                 info!("[✓] all plugins initialized");
             }

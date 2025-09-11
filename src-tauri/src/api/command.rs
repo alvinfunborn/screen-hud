@@ -65,7 +65,22 @@ pub fn manually_pre_create_overlays() -> Result<HashMap<usize, usize>, String> {
 #[tauri::command]
 pub fn start_monitoring(monitor: MonitorInfo, hud: String) {
     let t0 = std::time::Instant::now();
-    info!("[command] start_monitoring enter: hud={}, monitor={} ({}x{} @({}, {}))", hud, monitor.id, monitor.width, monitor.height, monitor.x, monitor.y);
+    info!(
+        "[command] start_monitoring enter: hud={}, monitor={} ({}x{} @({}, {}))",
+        hud,
+        monitor.id,
+        monitor.width,
+        monitor.height,
+        monitor.x,
+        monitor.y
+    );
+
+    // 后端保护：插件未就绪时，不允许启动，避免前端绕过校验造成误启动
+    if !crate::plugin::is_plugin_ready(&hud) {
+        info!("[command] start_monitoring blocked: plugin not ready: {}", hud);
+        return;
+    }
+
     monitoring::start_monitoring(monitor, hud);
     let dt = t0.elapsed().as_millis();
     info!("[command] start_monitoring ok ({} ms)", dt);
