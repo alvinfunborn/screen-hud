@@ -10,6 +10,9 @@ use std::sync::RwLock;
 // 全局注册表：hud -> Python Module
 static REGISTRY: Lazy<RwLock<HashMap<String, Py<PyAny>>>> = Lazy::new(|| RwLock::new(HashMap::new()));
 
+// 扫描到的插件列表（立即可用，不依赖Python模块加载）
+static SCANNED_PLUGINS: Lazy<RwLock<Vec<String>>> = Lazy::new(|| RwLock::new(Vec::new()));
+
 pub fn candidate_plugins_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = vec![
         PathBuf::from("plugins"),
@@ -131,6 +134,14 @@ pub fn load_all_plugins() -> Result<Vec<String>> {
     let plugin_names: Vec<String> = all_plugin_dirs.iter().map(|(name, _)| name.clone()).collect();
     info!("[plugins] total unique plugins found: {}, sorted order: {:?}", plugin_names.len(), plugin_names);
     
+    // 立即保存扫描到的插件列表到全局变量
+    if let Ok(mut scanned_guard) = SCANNED_PLUGINS.write() {
+        *scanned_guard = plugin_names.clone();
+        info!("[plugins] scanned plugins saved to global state: {:?}", plugin_names);
+    } else {
+        error!("[plugins] failed to save scanned plugins to global state");
+    }
+    
     // 立即返回插件列表，不等待加载完成
     info!("[plugins] returning plugin list immediately: {:?}", plugin_names);
     
@@ -223,6 +234,7 @@ fn load_plugins_async(all_plugin_dirs: Vec<(String, std::path::PathBuf)>) {
         info!("[plugins] async loading completed successfully: {:?}", loaded);
     }
     
+    
     // 使用 try_read 避免死锁
     let total_registered = match REGISTRY.try_read() {
         Ok(guard) => guard.len(),
@@ -235,24 +247,22 @@ fn load_plugins_async(all_plugin_dirs: Vec<(String, std::path::PathBuf)>) {
 }
 
 pub fn list_loaded_plugins() -> Vec<String> { 
-    info!("[plugin] list_loaded_plugins: attempting to acquire read lock...");
+    info!("[plugin] list_loaded_plugins: reading scanned plugins...");
     
-    // 使用读锁，多个读操作可以并发进行
-    match REGISTRY.read() {
+    // 从扫描到的插件列表读取，不依赖Python模块加载状态
+    match SCANNED_PLUGINS.read() {
         Ok(guard) => {
-            info!("[plugin] list_loaded_plugins: read lock acquired, reading {} plugins", guard.len());
-            let mut result: Vec<String> = guard.keys().cloned().collect();
-            // 确保返回的插件列表也是排序的
-            result.sort();
-            info!("[plugin] list_loaded_plugins: returning {} plugins in sorted order: {:?}", result.len(), result);
+            let result = guard.clone();
+            info!("[plugin] list_loaded_plugins: returning {} scanned plugins: {:?}", result.len(), result);
             result
         },
         Err(e) => {
-            error!("[plugin] list_loaded_plugins: failed to acquire read lock: {}", e);
+            error!("[plugin] list_loaded_plugins: failed to read scanned plugins: {}", e);
             vec![]
         }
     }
 }
+
 
 pub fn is_plugin_ready(hud: &str) -> bool {
     // 使用读锁，多个读操作可以并发进行

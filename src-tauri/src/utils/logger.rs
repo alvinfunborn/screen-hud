@@ -19,7 +19,7 @@ pub fn init_logger(log_level: String) -> Result<(), Box<dyn std::error::Error>> 
     }
     #[cfg(not(debug_assertions))] {
         Logger::try_with_str(log_level)?
-        .log_to_file(FileSpec::default().directory("logs").basename("screen-buoy"))
+        .log_to_file(FileSpec::default().directory("logs").basename("screen-hud"))
         .rotate(
             Criterion::Size(3_000_000),
             Naming::Numbers,

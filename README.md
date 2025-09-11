@@ -62,7 +62,6 @@
        │   ├── screen_hud.py
        │   └── README.md
        └── FaceRecognition/
-           ├── mosaic.png
            ├── screen_hud.html
            ├── screen_hud.py
            ├── README.md
@@ -80,6 +79,11 @@
 - **Windows 10/11** - Currently supported platform
 - **Python 3.8+** - Plugin runtime environment (automatically detected on first startup)
 - **WebView2** - Runtime (usually pre-installed on Windows 10/11)
+
+**Environment Management Architecture**:
+- **Rust Backend Responsibility**: Automatically detect and install system Python and pip on application startup
+- **Plugin Responsibility**: Only need to initialize their own package dependencies (such as OpenCV, numpy, etc.)
+- **Smart Fallback**: Prioritize system packages, create virtual environment only when system packages are unavailable
 
 First startup will automatically:
 - Detect system Python; create venv and install dependencies if unavailable
@@ -149,6 +153,16 @@ Screen HUD adopts a plugin-based architecture, each plugin contains the followin
 - **Python backend**: Process screenshot data, implement core logic
 - **HTML frontend**: Render plugin output, display on screen
 
+#### Environment Management Architecture
+- **Rust Backend Responsibilities**:
+  - Automatically detect system Python and pip availability on application startup
+  - Install ensurepip if system Python/pip is unavailable
+  - Provide stable Python runtime environment for plugins
+- **Plugin Responsibilities**:
+  - Only need to initialize their own package dependencies in `plugin_init()`
+  - Prioritize system packages, create virtual environment only when system packages are unavailable
+  - Focus on business logic implementation, no need to worry about Python environment management
+
 #### Plugin Workflow
 1. **Application startup**: Pre-create overlay window pool
 2. **User selection**: Select plugin and display to start monitoring
@@ -169,7 +183,7 @@ plugins/
 ### Standardized Interface Specification
 
 #### Required Interfaces
-- `plugin_init()`: Plugin initialization, automatically install dependencies and load models
+- `plugin_init()`: Plugin initialization, focus on package dependency installation and model loading (Python environment guaranteed by Rust backend)
 - `plugin_ready()`: Check if plugin is ready
 - `plugin_interval()`: Return polling interval (milliseconds)
 - `plugin_process(image_data)`: Process screenshot data

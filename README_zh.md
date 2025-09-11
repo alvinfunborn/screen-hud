@@ -59,7 +59,6 @@
        │   ├── screen_hud.py
        │   └── README.md
        └── FaceRecognition/
-           ├── mosaic.png
            ├── screen_hud.html
            ├── screen_hud.py
            ├── README.md
@@ -77,6 +76,11 @@
 - **Windows 10/11** - 当前支持平台
 - **Python 3.8+** - 插件运行环境（首次启动会自动检测）
 - **WebView2** - 运行时（Windows 10/11 通常已预装）
+
+**环境管理架构**：
+- **Rust端负责**：应用启动时自动检测并安装系统Python和pip
+- **插件端负责**：只需要初始化自己的包依赖（如OpenCV、numpy等）
+- **智能降级**：优先使用系统包，系统包不可用时才创建虚拟环境
 
 首启会自动：
 - 检测系统 Python；若不可用则创建 venv 并安装依赖
@@ -146,6 +150,16 @@ Screen HUD 采用插件化架构，每个插件包含以下组件：
 - **Python 后端**：处理截图数据，实现核心逻辑
 - **HTML 前端**：渲染插件输出，显示在屏幕上
 
+#### 环境管理架构
+- **Rust端职责**：
+  - 应用启动时自动检测系统Python和pip可用性
+  - 如果系统Python/pip不可用，自动安装ensurepip
+  - 为插件提供稳定的Python运行环境
+- **插件端职责**：
+  - 只需要在`plugin_init()`中初始化自己的包依赖
+  - 优先使用系统包，系统包不可用时才创建虚拟环境
+  - 专注于业务逻辑实现，无需关心Python环境管理
+
 #### 插件工作流程
 1. **应用启动**：预创建 overlay 窗口池
 2. **用户选择**：选择插件和显示器启动监控
@@ -166,7 +180,7 @@ plugins/
 ### 标准化接口规范
 
 #### 必需接口
-- `plugin_init()`: 插件初始化，自动安装依赖和加载模型
+- `plugin_init()`: 插件初始化，专注于包依赖安装和模型加载（Python环境由Rust端保证）
 - `plugin_ready()`: 检查插件是否就绪
 - `plugin_interval()`: 返回轮询间隔（毫秒）
 - `plugin_process(image_data)`: 处理截图数据

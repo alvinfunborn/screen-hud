@@ -23,8 +23,6 @@ pub fn create_app_builder() -> tauri::Builder<tauri::Wry> {
             command::is_plugin_ready,
             command::start_monitoring,
             command::stop_monitoring,
-            command::get_overlay_pool_status,
-            command::manually_pre_create_overlays,
             command::get_plugin_info,
         ])
         .on_window_event(|window, event| {

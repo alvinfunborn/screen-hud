@@ -1,7 +1,6 @@
 use once_cell::sync::OnceCell;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::thread;
 
 static PYTHON_ENV_MANAGER: OnceCell<PythonEnvManager> = OnceCell::new();
 
@@ -20,8 +19,6 @@ fn new_cmd<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
 pub struct PythonEnvManager {
   python_path: Option<PathBuf>,
   is_initialized: bool,
-  is_initializing: bool,
-  init_thread: Option<thread::JoinHandle<()>>,
 }
 
 impl PythonEnvManager {
@@ -29,8 +26,6 @@ impl PythonEnvManager {
     Self { 
       python_path: None, 
       is_initialized: false,
-      is_initializing: false,
-      init_thread: None,
     } 
   }
 
@@ -110,69 +105,7 @@ impl PythonEnvManager {
     Ok(())
   }
 
-  /// 异步初始化 Python 环境（非阻塞）
-  pub fn initialize_async(&mut self) -> Result<(), String> {
-    if self.is_initialized { 
-      return Ok(()); 
-    }
-    
-    if self.is_initializing { 
-      return Ok(()); // 已经在初始化中
-    }
-    
-    self.is_initializing = true;
-    
-    // 克隆必要的数据到后台线程
-    let python_path = self.python_path.clone();
-    
-    let handle = thread::spawn(move || {
-      // 在后台线程中创建新的管理器并初始化
-      let mut manager = PythonEnvManager::new();
-      if let Some(path) = python_path {
-        manager.python_path = Some(path);
-      }
-      
-      let result = manager.initialize();
-      
-      // 输出结果到控制台
-      match result {
-        Ok(_) => {
-          println!("[PythonEnv] ✓ 异步初始化成功");
-        }
-        Err(e) => {
-          eprintln!("[PythonEnv] ✗ 异步初始化失败: {}", e);
-        }
-      }
-    });
-    
-    self.init_thread = Some(handle);
-    Ok(())
-  }
 
-  /// 检查是否正在初始化
-  pub fn is_initializing(&self) -> bool {
-    self.is_initializing
-  }
-
-  /// 等待初始化完成（可选，用于需要等待的场景）
-  pub fn wait_for_initialization(&mut self) -> Result<(), String> {
-    if let Some(handle) = self.init_thread.take() {
-      match handle.join() {
-        Ok(_) => {
-          if self.is_initialized {
-            Ok(())
-          } else {
-            Err("Python environment initialization failed".to_string())
-          }
-        }
-        Err(_) => Err("Python environment initialization thread panicked".to_string())
-      }
-    } else {
-      Ok(())
-    }
-  }
-
-  pub fn is_ready(&self) -> bool { self.is_initialized }
 }
 
 pub fn initialize_python_environment() -> Result<(), String> {
@@ -181,23 +114,3 @@ pub fn initialize_python_environment() -> Result<(), String> {
   manager.initialize()?;
   PYTHON_ENV_MANAGER.set(manager).map_err(|_| "Python environment already initialized".to_string())
 }
-
-/// 异步初始化 Python 环境（非阻塞）
-pub fn initialize_python_environment_async() -> Result<(), String> {
-  // 简单实现：直接启动后台线程进行初始化
-  thread::spawn(|| {
-    match initialize_python_environment() {
-      Ok(_) => println!("[PythonEnv] ✓ 后台初始化成功"),
-      Err(e) => eprintln!("[PythonEnv] ✗ 后台初始化失败: {}", e),
-    }
-  });
-  
-  Ok(()) // 立即返回，不等待初始化完成
-}
-
-/// 检查 Python 环境是否正在初始化
-pub fn is_python_initializing() -> bool {
-  PYTHON_ENV_MANAGER.get().map(|m| m.is_initializing()).unwrap_or(false)
-}
-
-pub fn is_python_ready() -> bool { PYTHON_ENV_MANAGER.get().map(|m| m.is_ready()).unwrap_or(false) }

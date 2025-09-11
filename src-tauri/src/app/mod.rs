@@ -97,20 +97,21 @@ pub fn run() {
             }
         }
 
-        // 2) 异步最小 Python 环境初始化 -> 异步初始化插件
-        let _ = std::thread::spawn(move || {
-            // 启动异步初始化（非阻塞）
-            if let Err(e) = python_env::initialize_python_environment_async() {
-                error!("python env async init failed: {}", e);
-            } else {
-                info!("[✓] python env async initialization started");
-                
-                // 等待一小段时间让 Python 环境初始化开始
-                std::thread::sleep(std::time::Duration::from_millis(100));
-                
-                // 启动插件初始化
-                crate::plugin::init_all_plugins();
-                info!("[✓] all plugins initialized");
+        // 2) 同步初始化 Python 环境 -> 然后初始化插件
+        std::thread::spawn(move || {
+            // 同步初始化Python环境（阻塞直到完成）
+            match python_env::initialize_python_environment() {
+                Ok(_) => {
+                    info!("[✓] python environment initialized successfully");
+                    
+                    // Python环境就绪后，初始化所有插件
+                    crate::plugin::init_all_plugins();
+                    info!("[✓] all plugins initialized");
+                }
+                Err(e) => {
+                    error!("python environment initialization failed: {}", e);
+                    error!("[✗] skipping plugin initialization due to python env failure");
+                }
             }
         });
 

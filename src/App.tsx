@@ -200,16 +200,39 @@ function App() {
   }, [monitors.length]);
 
   const loadPlugins = async () => {
-    try {
-      const items = await invokeWithLog<string[]>("list_plugins");
-      setPlugins(items);
-      // 确保 activeHud 有效：若不在列表中则切换为第一个插件
-      setActiveHud((prev) => (items.includes(prev) ? prev : (items[0] ?? "default")));
-    } catch (e) {
-      console.error("Failed to load plugins", e);
-      setPlugins(["default"]);
-      setActiveHud("default");
+    const MAX_RETRIES = 5; // 减少重试次数，因为现在应该能立即获取到插件列表
+    const RETRY_DELAY = 200; // 减少延迟时间
+    
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        console.log(`[plugins] Loading attempt ${attempt}/${MAX_RETRIES}`);
+        const items = await invokeWithLog<string[]>("list_plugins");
+        
+        // 检查是否获取到了插件列表
+        if (items && items.length > 0) {
+          console.log(`[plugins] Successfully loaded ${items.length} plugins:`, items);
+          setPlugins(items);
+          // 确保 activeHud 有效：若不在列表中则切换为第一个插件
+          setActiveHud((prev) => (items.includes(prev) ? prev : (items[0] ?? "default")));
+          return; // 成功获取，退出重试循环
+        } else {
+          console.log(`[plugins] Attempt ${attempt}: No plugins found, retrying...`);
+        }
+      } catch (e) {
+        console.error(`[plugins] Attempt ${attempt} failed:`, e);
+      }
+      
+      // 如果不是最后一次尝试，等待后重试
+      if (attempt < MAX_RETRIES) {
+        console.log(`[plugins] Waiting ${RETRY_DELAY}ms before retry...`);
+        await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+      }
     }
+    
+    // 所有重试都失败了，使用默认插件
+    console.error("[plugins] All retry attempts failed, using default plugin");
+    setPlugins(["default"]);
+    setActiveHud("default");
   };
 
   // 全局监听 frame_info（与具体显示器无关）
