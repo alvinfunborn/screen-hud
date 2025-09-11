@@ -118,19 +118,27 @@
             clearBlurs();
             
             if (!Array.isArray(faceData) || faceData.length === 0) {
+                console.log('FaceMask: 没有人脸数据或数据为空');
                 return;
             }
             
+            console.log(`FaceMask: 开始渲染 ${faceData.length} 个人脸`);
+            
             // 为每个检测到的人脸创建马赛克
-            faceData.forEach(face => {
-                if (Array.isArray(face) && face.length >= 5) {
-                    const [x, y, w, h, angle] = face;
+            faceData.forEach((face, index) => {
+                if (Array.isArray(face) && face.length >= 4) {
+                    const [x, y, w, h] = face;
+                    const angle = face.length >= 5 ? face[4] : 0; // 如果没有角度信息，默认为0
+                    console.log(`FaceMask: 创建马赛克 ${index + 1}: x=${x}, y=${y}, w=${w}, h=${h}, angle=${angle}`);
                     const blur = createBlurElement(x, y, w, h, angle);
                     document.body.appendChild(blur);
+                } else {
+                    console.log(`FaceMask: 跳过无效人脸数据 ${index + 1}:`, face);
                 }
             });
             
             currentFaces = faceData;
+            console.log(`FaceMask: 渲染完成，共创建 ${document.querySelectorAll('.face-blur').length} 个马赛克元素`);
         }
         
         // 处理来自 Python 的消息
@@ -142,6 +150,8 @@
                 } else {
                     data = message;
                 }
+                
+                console.log('FaceMask: 接收到人脸数据:', data);
                 
                 // 渲染人脸马赛克
                 renderFaceBlurs(data);

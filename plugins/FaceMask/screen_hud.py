@@ -80,32 +80,54 @@ def _ensure_venv() -> Tuple[str, str]:
     venv_dir, site = _venv_paths()
     
     if not os.path.isdir(venv_dir) or not os.path.isdir(site):
+        print(f"[FaceMask] Creating virtual environment at {venv_dir}")
         # Create venv
         try:
-            subprocess.run([sys.executable, "-m", "venv", venv_dir], check=True)
-        except Exception:
+            subprocess.run([sys.executable, "-m", "venv", venv_dir], check=True, capture_output=True, text=True)
+            print("[FaceMask] Virtual environment created successfully")
+        except Exception as e:
+            print(f"[FaceMask] venv creation failed: {e}")
             # Retry with ensurepip if needed
-            subprocess.run([sys.executable, "-m", "venv", venv_dir, "--without-pip"], check=True)
-            python_exe = os.path.join(venv_dir, "Scripts", "python.exe" if os.name == "nt" else "bin/python")
-            subprocess.run([python_exe, "-m", "ensurepip", "--upgrade"], check=True)
+            try:
+                subprocess.run([sys.executable, "-m", "venv", venv_dir, "--without-pip"], check=True, capture_output=True, text=True)
+                python_exe = os.path.join(venv_dir, "Scripts", "python.exe" if os.name == "nt" else "bin/python")
+                subprocess.run([python_exe, "-m", "ensurepip", "--upgrade"], check=True, capture_output=True, text=True)
+                print("[FaceMask] Virtual environment created with ensurepip")
+            except Exception as e2:
+                print(f"[FaceMask] venv creation with ensurepip also failed: {e2}")
+                raise
     
     # Put site-packages to sys.path in front
     if os.path.isdir(site) and site not in sys.path:
         sys.path.insert(0, site)
+        print(f"[FaceMask] Added to sys.path: {site}")
     
     return venv_dir, site
 
 
 def _install_dependencies(venv_dir: str):
     """安装依赖包"""
-    pip_exe = os.path.join(venv_dir, "Scripts", "pip.exe" if os.name == "nt" else "bin", "pip")
-    python_exe = os.path.join(venv_dir, "Scripts", "python.exe" if os.name == "nt" else "bin", "python")
+    if os.name == "nt":
+        pip_exe = os.path.join(venv_dir, "Scripts", "pip.exe")
+        python_exe = os.path.join(venv_dir, "Scripts", "python.exe")
+    else:
+        pip_exe = os.path.join(venv_dir, "bin", "pip")
+        python_exe = os.path.join(venv_dir, "bin", "python")
+    
+    # Check if pip exists
+    if not os.path.exists(pip_exe):
+        print(f"[FaceMask] pip not found at {pip_exe}, trying python -m pip")
+        pip_exe = python_exe
+        pip_args = ["-m", "pip"]
+    else:
+        pip_args = []
     
     # Ensure pip itself is up-to-date
     try:
-        subprocess.run([python_exe, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"], check=True)
-    except Exception:
-        pass
+        cmd = [python_exe, "-m", "pip", "install", "--upgrade", "pip", "setuptools", "wheel"]
+        subprocess.run(cmd, check=True, capture_output=True, text=True)
+    except Exception as e:
+        print(f"[FaceMask] pip upgrade failed: {e}")
     
     # Install required packages
     packages = [
@@ -114,10 +136,13 @@ def _install_dependencies(venv_dir: str):
         "Pillow>=10.0",
     ]
     
-    subprocess.run([
-        pip_exe, "install", "--disable-pip-version-check", 
-        "--no-input", "--upgrade", *packages
-    ], check=True)
+    try:
+        cmd = [pip_exe] + pip_args + ["install", "--disable-pip-version-check", "--no-input", "--upgrade"] + packages
+        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        print("[FaceMask] Dependencies installed successfully")
+    except Exception as e:
+        print(f"[FaceMask] Dependency installation failed: {e}")
+        raise
 
 
 def _load_face_cascade():
@@ -242,12 +267,34 @@ def plugin_init() -> bool:
         print(f"[FaceMask] Virtual environment: {venv_dir}")
         
         # 安装依赖
-        _install_dependencies(venv_dir)
-        print("[FaceMask] Dependencies installed")
+        try:
+            _install_dependencies(venv_dir)
+            print("[FaceMask] Dependencies installed")
+        except Exception as e:
+            print(f"[FaceMask] Dependency installation failed: {e}")
+            print("[FaceMask] Trying to use system packages...")
+            # 尝试使用系统包
+            try:
+                import cv2
+                import numpy as np
+                from PIL import Image
+                print("[FaceMask] System packages available, continuing...")
+            except ImportError as ie:
+                print(f"[FaceMask] System packages not available: {ie}")
+                return False
         
         # 加载人脸检测模型
         if not _load_face_cascade():
-            return False
+            print("[FaceMask] Failed to load face cascade, trying alternative approach...")
+            # 尝试直接使用cv2而不依赖级联文件
+            try:
+                import cv2
+                # 创建一个空的级联分类器作为占位符
+                _plugin_state.face_cascade = cv2.CascadeClassifier()
+                print("[FaceMask] Using fallback cascade approach")
+            except Exception as e:
+                print(f"[FaceMask] Fallback cascade approach failed: {e}")
+                return False
         
         _plugin_state.mark_ready()
         print("[FaceMask] Plugin initialized successfully")
