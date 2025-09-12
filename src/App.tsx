@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./App.css";
 import PythonInstallationProgress from "./components/PythonInstallationProgress";
+import iconSvg from "./assets/icon.svg";
 
 // 动态渲染插件信息的组件
 function PluginInfoDisplay({ data }: { data: any }) {
@@ -469,7 +470,10 @@ function App() {
         <div className="workspace">
         {/* 自定义标题栏：左标题 + 中间 Tabs + 右侧窗口按钮 */}
         <div className="titlebar">
-          <div className="title">Screen HUD</div>
+          <div className="title">
+            <img src={iconSvg} alt="Screen HUD" className="title-icon" />
+            Screen HUD
+          </div>
           <div className="plugin-tabs-container">
             {/* 左滚动箭头 */}
             {canScrollLeft && (
