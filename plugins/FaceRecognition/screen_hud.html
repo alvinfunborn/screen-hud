@@ -29,27 +29,16 @@
             display: none; /* 默认隐藏，只在有人脸时显示 */
         }
         
-        #debug-info {
-            position: fixed;
-            top: 10px;
-            left: 10px;
-            color: white;
-            background: rgba(0, 0, 0, 0.7);
-            padding: 5px;
-            font-size: 12px;
-            z-index: 10000;
-            font-family: monospace;
-        }
     </style>
 </head>
 <body>
     <canvas id="face-canvas"></canvas>
-    <div id="debug-info"></div>
     
     <script>
         // 全局变量
         let faceCanvas, faceCtx;
         let isRunning = false;
+        let scaleFactor = 1.0; // 屏幕缩放因子，用于坐标转换
         
         // 新增：人脸覆盖留存机制，防止频闪
         let displayedFaceData = []; // 当前显示的人脸数据
@@ -64,6 +53,18 @@
         // 新增：马赛克图片缓存
         let mosaicImage = null;
         let mosaicImageLoaded = false;
+        
+        // 坐标缩放函数：将截图坐标转换为overlay窗口坐标
+        function scaleCoordinates(x, y, w, h) {
+            // 截图坐标是基于物理分辨率的，需要除以缩放因子得到logical坐标
+            const scaledX = Math.round(x / scaleFactor);
+            const scaledY = Math.round(y / scaleFactor);
+            const scaledW = Math.round(w / scaleFactor);
+            const scaledH = Math.round(h / scaleFactor);
+            
+            console.log(`FaceRecognition: 坐标缩放 ${x},${y},${w},${h} -> ${scaledX},${scaledY},${scaledW},${scaledH} (scale=${scaleFactor})`);
+            return [scaledX, scaledY, scaledW, scaledH];
+        }
         
         // 初始化 Canvas - 修复透明度问题
         function initCanvas() {
@@ -148,15 +149,16 @@
                 if (Array.isArray(face) && face.length >= 5) {
                     const [x, y, width, height, angle, name, confidence] = face;
                     
-                    console.log(`FaceRecognition: 人脸${index + 1}:`, {
-                        x, y, width, height, angle, name, confidence
-                    });
+                    // 应用坐标缩放
+                    const [scaledX, scaledY, scaledWidth, scaledHeight] = scaleCoordinates(x, y, width, height);
+                    
+                    console.log(`FaceRecognition: 人脸${index + 1}: 原始(${x},${y},${width},${height}) -> 缩放(${scaledX},${scaledY},${scaledWidth},${scaledHeight}), angle=${angle}, name=${name}, confidence=${confidence}`);
                     
                     // 扩大矩形大小到1.8倍
-                    const expandedWidth = width * 1.8;
-                    const expandedHeight = height * 1.8;
-                    const expandedX = x - (expandedWidth - width) / 2;
-                    const expandedY = y - (expandedHeight - height) / 2;
+                    const expandedWidth = scaledWidth * 1.8;
+                    const expandedHeight = scaledHeight * 1.8;
+                    const expandedX = scaledX - (expandedWidth - scaledWidth) / 2;
+                    const expandedY = scaledY - (expandedHeight - scaledHeight) / 2;
                     
                     // 在 Canvas 上绘制
                     drawFaceAreaOnCanvas(expandedX, expandedY, expandedWidth, expandedHeight, angle, name, confidence);
@@ -299,19 +301,11 @@
             }
         }
         
-        // 更新调试信息
-        function updateDebugInfo() {
-            const debugDiv = document.getElementById('debug-info');
-            if (debugDiv) {
-                const info = [
-                    `Faces: ${displayedFaceData.length}`,
-                    `Last Update: ${lastFaceUpdateTime ? new Date(lastFaceUpdateTime).toLocaleTimeString() : 'Never'}`,
-                    `Retention Timer: ${faceRetentionTimer ? 'Active' : 'Inactive'}`,
-                    `Canvas Size: ${faceCanvas.width}x${faceCanvas.height}`,
-                    `DPR: ${window.devicePixelRatio || 1}`,
-                    `Mosaic Image: ${mosaicImageLoaded ? 'Loaded' : 'Not Loaded'}`
-                ].join(' | ');
-                debugDiv.textContent = info;
+        // 设置配置参数
+        function setConfig(config) {
+            if (config.scaleFactor !== undefined) {
+                scaleFactor = config.scaleFactor;
+                console.log(`FaceRecognition: 设置缩放因子为 ${scaleFactor}`);
             }
         }
         
@@ -363,9 +357,6 @@
             
             // 设置消息监听
             setupMessageListener();
-            
-            // 启动调试信息更新
-            setInterval(updateDebugInfo, 1000);
             
             console.log('FaceRecognition: 初始化完成');
         }

@@ -79,11 +79,26 @@ pub fn create_overlay_window(
 
     // 直接导航到插件页面
     info!("[create_overlay_window] Navigating to plugin URL: {}", plugin_url);
+    
+    // 在导航后设置缩放因子配置
+    let scale_factor_script = format!(
+        "try {{ if (window.setConfig) {{ window.setConfig({{ scaleFactor: {} }}); }} }} catch(e) {{ console.error('set scale factor failed', e); }}",
+        monitor.scale_factor
+    );
+    
     if let Err(e) = window.navigate(plugin_url.clone()) {
         error!("[create_overlay_window] Failed to navigate to plugin URL: {}", e);
         // 导航失败，归还窗口到池中
         OverlayPool::release(monitor_id, window);
         return;
+    }
+
+    // 等待页面加载完成后设置缩放因子
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    if let Err(e) = window.eval(&scale_factor_script) {
+        warn!("[create_overlay_window] Failed to set scale factor: {}", e);
+    } else {
+        info!("[create_overlay_window] Scale factor set to {}", monitor.scale_factor);
     }
 
     // 显示窗口
