@@ -362,7 +362,7 @@ function App() {
         const hud = plugins.includes(activeHud) ? activeHud : (plugins[0] ?? "default");
         const ready = await invokeWithLog<boolean>("is_plugin_ready", { hud });
         if (!ready) {
-          showToast("插件未就绪，正在初始化环境，请稍后再试");
+          showToast("Plugin not ready, initializing environment, please try again later");
           return;
         }
         
@@ -383,11 +383,11 @@ function App() {
           [monitor.id]: hud
         }));
         
-        showToast(`显示器 ${monitor.id + 1} 已启动插件: ${hud}`);
+        showToast(`Monitor ${monitor.id + 1} started plugin: ${hud}`);
       }
     } catch (e) {
       console.error('toggleMonitor failed', e);
-      showToast(`操作失败: ${e instanceof Error ? e.message : '未知错误'}`);
+      showToast(`Operation failed: ${e instanceof Error ? e.message : 'Unknown error'}`);
     }
   };
 
@@ -480,8 +480,8 @@ function App() {
               <button 
                 className="scroll-arrow scroll-left"
                 onClick={() => scrollTabs('left')}
-                aria-label="向左滚动"
-                title="向左滚动"
+                aria-label="Scroll left"
+                title="Scroll left"
               >
                 ‹
               </button>
@@ -505,8 +505,8 @@ function App() {
               <button 
                 className="scroll-arrow scroll-right"
                 onClick={() => scrollTabs('right')}
-                aria-label="向右滚动"
-                title="向右滚动"
+                aria-label="Scroll right"
+                title="Scroll right"
               >
                 ›
               </button>
@@ -536,7 +536,7 @@ function App() {
                   className={`display-monitor ${isRunning ? 'selected' : ''}`}
                   style={{ left, top, width, height }}
                   onClick={() => toggleMonitor(m)}
-                  title={`位置(${m.x}, ${m.y}) 尺寸 ${m.width}×${m.height} 缩放 ${m.scale_factor}${isRunning ? `\n运行插件: ${monitorPlugins[m.id]}` : ''}`}
+                  title={`Position(${m.x}, ${m.y}) Size ${m.width}×${m.height} Scale ${m.scale_factor}${isRunning ? `\nRunning plugin: ${monitorPlugins[m.id]}` : ''}`}
                 >
                   <div className="display-label">{m.id + 1}</div>
                   {isRunning && (
