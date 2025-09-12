@@ -16,6 +16,12 @@
 - **Multi-display support**: Support for independent rendering across multiple displays
 - **Plugin-based extension**: Extend functionality through plugins
 
+![app](./docs/app.png)
+
+![app](./docs/plugin.png)
+
+![demo](./docs/demo.gif)
+
 ### Core Features
 
 - **Plugin-based architecture**:
