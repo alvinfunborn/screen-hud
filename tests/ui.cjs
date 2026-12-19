@@ -85,6 +85,9 @@ async function check() {
             if (cmd !== "host") return;
             const { request } = args;
             const { op, config, id, start } = request;
+            if (op === "applications") return ["C:\\Games\\Example.exe"];
+            if (op === "scene" && request.action === "bind")
+              d.library.scenes[0].application = request.application;
             if (op === "inspect" && request.package === "test-package")
               return structuredClone(catalog[0]);
             if (op === "uninstall") {
@@ -140,6 +143,12 @@ async function check() {
     await p.getByText("Fullscreen games", { exact: true }).waitFor();
     await p.getByText(/OBS Display Capture/).waitFor();
     await p.keyboard.press("Escape");
+    await click("Manage scenes");
+    await p.getByLabel("App for this scene").selectOption({ index: 1 });
+    await click("Save binding");
+    await click("Review automatic switching");
+    await p.getByText("Allow automatic switching").waitFor();
+    await p.keyboard.press("Escape");
     await click("Settings");
     await p.getByText("Python · 3.13.3").waitFor();
     await p.getByLabel("Language").selectOption("zh");
@@ -156,6 +165,9 @@ async function check() {
     const search = p.getByLabel("Find plugin");
     await shot("empty-host");
     await click("Browse plugins");
+    await p.getByLabel("Search library").fill("no-such-entry");
+    await p.getByText("No matching plugins", { exact: true }).waitFor();
+    await p.getByLabel("Search library").fill("");
     await click("GitHub");
     const repo = p.getByLabel("GitHub repository");
     assert.equal(await repo.inputValue(), "alvinfunborn/screen-hud-registry");
@@ -166,6 +178,9 @@ async function check() {
     assert.equal(await repo.inputValue(), "alvinfunborn/screen-hud-registry");
     await repo.fill("studio/index");
     await click("Connect");
+    await p.getByLabel(/Updates only/).check();
+    await p.getByText("No matching releases.").waitFor();
+    await p.getByLabel(/Updates only/).uncheck();
     await p.getByLabel("Search index").fill("crosshair");
     await click("Download & review");
     await p.getByText(/studio\/plugins · index studio\/index/).waitFor();
@@ -198,6 +213,8 @@ async function check() {
     await click("Hide all layers · input continues");
     await click("Show all layers");
     await click("Position Clock");
+    await p.getByRole("slider",{name:/Layer zoom/}).fill("150");
+    await p.getByText("Layer zoom · 150%").waitFor();
     await click("Move on desktop");
     await click("Pause Build indicator");
     await p.mouse.move(0, 0);
@@ -367,6 +384,8 @@ async function check() {
     const hud = p.frameLocator("iframe").locator("canvas");
     await hud.waitFor();
     await hud.evaluate(() => (window.loadedOnce = true));
+    await p.evaluate(() => window.renderLayers([{ id: 3, keep: true }]));
+    assert.equal(await hud.evaluate(() => window.loadedOnce), true);
     await p.evaluate((layer) => window.renderLayers([layer]), {
       ...layer,
       serial: 2,

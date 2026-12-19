@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import { useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Snapshot, Command } from "../host";
@@ -346,11 +347,12 @@ export function Preferences({
       {page === "updates" && (
         <>
           <div className="setting-row">
-            <strong>Screen HUD {release?.current ?? "0.2.1"}</strong>
+            <strong>Screen HUD {release?.current ?? version}</strong>
             <button disabled={busy} onClick={() => void check()}>
               {zh ? "检查更新" : "Check for updates"}
             </button>
           </div>
+          <p>{zh?"免费开源桌面版 · MIT 许可证":"Free and open source · MIT license"}</p>
           {release?.available ? (
             <button className="primary" disabled={busy} onClick={() => void check(release.available)}>
               {zh ? "下载安装包 " : "Download installer "}
@@ -399,8 +401,9 @@ export function Preferences({
 
 export function exportDiagnostics(d: Snapshot) {
   const data = {
-    version: "0.2.1",
+    version,
     capture: Object.values(d.telemetry ?? {}),
+    rendering: Object.values(d.rendering ?? {}),
     performance: d.desktop?.budget,
     webview: navigator.userAgent.match(/Edg\/[0-9.]+/)?.[0],
     displays: d.displays.map((m) => [m.width, m.height, m.scale_factor, d.counts[m.key] ?? 0]),

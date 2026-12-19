@@ -2,6 +2,10 @@ use super::*;
 
 impl Host {
     pub(super) fn apply_scan(&mut self, catalog: ScanResult) {
+        if self.follow.is_some() {
+            self.stop_all();
+        }
+        self.watch = Default::default();
         (self.plugins, self.issues) = catalog;
         for id in self.armed.clone() {
             self.retire(id, "paused", Some("Review after scan"), false);
@@ -22,6 +26,11 @@ impl Host {
             "hiddenAll":self.hidden_all,"states":states,"counts":self.counts,"approved":self.approved,"bridge":self.bridge.is_some()});
         result["telemetry"] = json!(self.telemetry);
         if !agent {
+            result["rendering"] = json!(self
+                .surfaces
+                .iter()
+                .map(|(key, s)| (key, json!({"submitted":s.submitted,"reused":s.reused})))
+                .collect::<BTreeMap<_, _>>());
             result["recentExclusive"] = json!(now < self.fullscreen_hint_until);
         }
         if !agent && known == Some(self.revision) {
@@ -57,6 +66,8 @@ impl Host {
                     Some((c.id, reason))
                 })
                 .collect();
+            result["watching"] = json!(self.watch.ids);
+            result["following"] = json!(self.follow.is_some());
             result["desktop"] = json!(self.desktop);
             result["lastSync"] = json!(std::fs::metadata(
                 self.file.with_file_name("registry-checked")
@@ -93,7 +104,12 @@ impl Host {
     fn select(&mut self, lib: Library) -> Result<()> {
         self.commit(lib)?;
         self.hidden_all = false;
+        self.clear_scene();
+        Ok(())
+    }
+    pub(super) fn clear_scene(&mut self) {
         self.anchor = None;
+        self.watch = Default::default();
         self.armed.clear();
         self.waiting_hidden.clear();
         self.sessions.clear();
@@ -104,7 +120,6 @@ impl Host {
         self.events.clear();
         self.approved.clear();
         self.note = None;
-        Ok(())
     }
     pub(super) fn command(&mut self, v: Value, now: u64, agent: bool) -> Result<Value> {
         let op = v["op"].as_str().unwrap_or("");
@@ -128,7 +143,38 @@ impl Host {
                 ensure!(self.approved.contains(&id), "Instance not approved");
             }
         }
+        if self.follow.is_some() {
+            ensure!(
+                matches!(
+                    op,
+                    "snapshot"
+                        | "stop_all"
+                        | "stop"
+                        | "trigger"
+                        | "visibility"
+                        | "ready"
+                        | "page_status"
+                        | "toggle_layers"
+                        | "applications"
+                        | "catalog"
+                        | "preview"
+                        | "inspect"
+                        | "policy"
+                        | "runtime_done"
+                        | "desktop"
+                ),
+                "Stop automatic scene switching before making changes"
+            );
+        }
         match op {
+            "follow" => {
+                ensure!(
+                    v["approve"] == true && v["revision"] == self.revision,
+                    "Review the current scenes first"
+                );
+                self.enable_routes(now)?;
+            }
+            "watch" => self.watch_instance(id, v["enabled"] == true)?,
             "applications" => return Ok(json!(focus::apps())),
             "runtime_done" => {
                 self.preparing = false;
@@ -221,6 +267,9 @@ impl Host {
                 let tmp = file.with_extension("tmp");
                 std::fs::write(&tmp, serde_json::to_vec(&json!({"index":v["index"]}))?)?;
                 std::fs::rename(tmp, file)?;
+                if self.follow.is_some() {
+                    self.stop_all();
+                }
                 self.policy = policy;
                 let _ = std::fs::write(self.file.with_file_name("registry-checked"), b"");
                 self.policy_invalid = false;
@@ -247,7 +296,9 @@ impl Host {
                 let key = self
                     .surfaces
                     .iter()
-                    .find(|(_, surface)| v["label"] == surface.label && surface.known.contains(&id))
+                    .find(|(_, surface)| {
+                        v["label"] == surface.label && surface.known.contains_key(&id)
+                    })
                     .map(|(key, _)| key);
                 if let Some(s) = self.sessions.values_mut().find(|s| {
                     key.is_some() && s.target.as_ref() == key && s.id == id && s.html.is_some()
@@ -515,6 +566,11 @@ impl Host {
                     c.x = x as u32;
                     c.y = y as u32;
                 }
+                if let Some(value) = v.get("zoom") {
+                    let zoom = value.as_u64().unwrap_or_default();
+                    ensure!((25..=300).contains(&zoom), "Invalid layer zoom");
+                    c.zoom = zoom as u32;
+                }
                 lib.edit().insert(index, c);
                 self.commit(lib)?;
                 self.dirty();
@@ -523,6 +579,22 @@ impl Host {
                 let mut lib = self.lib.clone();
                 let name = v["name"].as_str().unwrap_or("").trim().to_string();
                 match v["action"].as_str() {
+                    Some("bind") => {
+                        let app: Option<String> = serde_json::from_value(v["application"].clone())?;
+                        if let Some(path) = &app {
+                            ensure!(focus::apps().contains(path), "Choose a running application");
+                            ensure!(
+                                !lib.scenes.iter().enumerate().any(|(i, s)| i != lib.active
+                                    && s.application
+                                        .as_ref()
+                                        .is_some_and(|p| p.eq_ignore_ascii_case(path))),
+                                "Application already belongs to another scene"
+                            );
+                        }
+                        lib.scenes[lib.active].application = app;
+                        self.commit(lib)?;
+                        return Ok(self.snapshot(now, agent));
+                    }
                     Some("select") => {
                         let index = v["index"]
                             .as_u64()
@@ -550,6 +622,7 @@ impl Host {
                         }
                         lib.active = lib.scenes.len();
                         lib.scenes.push(model::Scene {
+                            application: None,
                             name,
                             instances: vec![],
                         });
@@ -578,6 +651,7 @@ impl Host {
                         self.retire(id, "paused", None, true)
                     }
                     "stop" => {
+                        self.disable_route_instance(id);
                         self.retire(id, "stopped", None, false);
                         self.approved.remove(&id);
                     }

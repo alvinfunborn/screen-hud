@@ -42,6 +42,7 @@ export function Registry({
   const [name, setName] = useState(() => localStorage.getItem("registry") ?? official);
   const [index, show] = useState<Release[]>();
   const [query, search] = useState("");
+  const [updatesOnly, filterUpdates] = useState(false);
   const [status, setStatus] = useState("");
   const [error, fail] = useState("");
   const request = async (entry?: Release) => {
@@ -68,10 +69,21 @@ export function Registry({
       setStatus("");
     }
   };
+  const updates = new Set(
+    index
+      ?.filter((entry) =>
+        plugins.some((p) => p.name === entry.id && p.digest && newer(entry.version, p.version)),
+      )
+      .map((p) => p.id),
+  );
   const results = index?.filter((p) =>
     restore
       ? p.id === restore
-      : [p.title, p.id, p.repository].join(" ").toLowerCase().includes(query.toLowerCase()),
+      : (!updatesOnly || updates.has(p.id)) &&
+        [p.title, p.id, p.repository, p.runtime]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
   );
   return (
     <>
@@ -134,6 +146,16 @@ export function Registry({
           value={query}
           onChange={(e) => search(e.target.value)}
         />
+      )}
+      {index && !restore && (
+        <label className="setting-row">
+          <input
+            type="checkbox"
+            checked={updatesOnly}
+            onChange={(e) => filterUpdates(e.target.checked)}
+          />
+          {zh ? "只看可更新插件" : "Updates only"} · {updates.size}
+        </label>
       )}
       {results?.length === 0 && <p>{tr("No matching releases.")}</p>}
       {results?.map((r) => {

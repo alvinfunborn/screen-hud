@@ -13,6 +13,8 @@ type Item = {
   height: number;
 };
 type Layer = {
+  keep?: boolean;
+  zoom?: number;
   id: number;
   html?: string;
   legacy?: unknown;
@@ -146,18 +148,26 @@ function draw(view: View) {
 }
 
 function renderLayers(layers: Layer[]) {
+  const live = new Set(layers.map((l) => l.id));
   for (const [id, view] of views)
-    if (!layers.some((l) => l.id === id)) {
+    if (!live.has(id)) {
       clearTimeout(view.timer);
       view.el.remove();
       views.delete(id);
     }
   layers.forEach((layer, index) => {
-    const view = views.get(layer.id) ?? create(layer);
+    const current = views.get(layer.id);
+    if (layer.keep && current) {
+      if (current.el.style.zIndex !== String(index)) current.el.style.zIndex = String(index);
+      return;
+    }
+    const view = current ?? create(layer);
     views.set(layer.id, view);
     view.layer = layer;
     view.el.hidden = layer.hidden;
     view.el.style.zIndex = String(index);
+    view.el.style.transformOrigin = layer.x + "% " + layer.y + "%";
+    view.el.style.scale = String((layer.zoom ?? 100) / 100);
     draw(view);
   });
 }

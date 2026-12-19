@@ -3,6 +3,8 @@ mod capture;
 mod control;
 mod focus;
 mod model;
+mod reload;
+mod routing;
 mod session;
 use crate::{
     monitor::{monitor, MonitorInfo},
@@ -74,11 +76,7 @@ pub fn initialize() -> Result<(), Box<dyn std::error::Error>> {
             let mut bridge_poll = 0;
             let mut scan: Option<PendingScan> = None;
             loop {
-                let delay = if host.sessions.values().any(|s| s.worker.is_some()) {
-                    8
-                } else {
-                    60
-                };
+                let delay = host.wake_delay(start.elapsed().as_millis() as u64);
                 let message = rx.recv_timeout(Duration::from_millis(delay));
                 let now = start.elapsed().as_millis() as u64;
                 if now >= refresh {
@@ -183,6 +181,8 @@ struct Host {
     armed: HashSet<u64>,
     waiting_hidden: HashSet<u64>,
     front: Option<String>,
+    watch: reload::Watch,
+    follow: Option<routing::Routes>,
     stable_since: u64,
     fullscreen_hint_until: u64,
     telemetry: HashMap<String, Value>,
@@ -236,6 +236,8 @@ impl Host {
             armed: HashSet::new(),
             waiting_hidden: HashSet::new(),
             front: None,
+            watch: Default::default(),
+            follow: None,
             stable_since: 0,
             fullscreen_hint_until: 0,
             telemetry: HashMap::new(),
@@ -270,6 +272,9 @@ impl Host {
     fn refresh(&mut self, displays: Vec<MonitorInfo>) {
         if self.displays == displays {
             return;
+        }
+        if self.follow.is_some() {
+            self.stop_all();
         }
         self.geometry += 1;
         self.displays = displays;
@@ -313,6 +318,10 @@ impl Host {
             self.front = front;
             self.stable_since = now;
         }
+        if self.follow.is_some() {
+            self.route(now);
+            return;
+        }
         let ids: Vec<_> = self.armed.iter().copied().collect();
         for id in ids {
             let eligible = self
@@ -340,6 +349,9 @@ impl Host {
         }
     }
     fn retire(&mut self, id: u64, state: &str, error: Option<&str>, preserve: bool) {
+        if state != "waiting" {
+            self.watch.ids.remove(&id);
+        }
         self.armed.remove(&id);
         self.waiting_hidden.remove(&id);
         let mut status = json!({});
@@ -365,10 +377,17 @@ impl Host {
         self.revision += 1;
     }
     fn fail(&mut self, id: u64, e: &str) {
+        self.disable_route_instance(id);
         self.approved.remove(&id);
         self.retire(id, "failed", Some(e), false)
     }
     fn stop_all(&mut self) {
+        if let Some(routes) = self.follow.take() {
+            self.clear_scene();
+            self.lib.active = routes.home;
+            self.front = None;
+        }
+        self.watch = Default::default();
         self.bridge = None;
         self.hidden_all = false;
         let ids: Vec<_> = self.lib.current().iter().map(|c| c.id).collect();
@@ -424,7 +443,7 @@ impl Host {
         ensure!(!self.revoked(&p), "Release revoked. Update or uninstall.");
         ensure!(p.unchanged()?, "Plugin changed. Refresh plugins first.");
         c.validate(&p.spec, &self.displays)?;
-        if let Some(app) = c.application.as_ref() {
+        if let Some(app) = c.application.as_ref().filter(|_| self.follow.is_none()) {
             self.armed.insert(id);
             if self.front.as_ref() != Some(app) || now < self.stable_since + 180 {
                 self.status.insert(id,json!({"state":"waiting","pixels":false,"hasLayer":false,"hidden":self.waiting_hidden.contains(&id)}));
@@ -452,8 +471,33 @@ impl Host {
         self.revision += 1;
         Ok(())
     }
+    // Incoming host commands wake the channel immediately. Only pending worker
+    // replies need fast polling. A static desktop can sleep between deadlines.
+    fn wake_delay(&self, now: u64) -> u64 {
+        let mut delay = if self.follow.is_none()
+            && self.armed.is_empty()
+            && self.sessions.values().all(|s| s.view.is_none())
+        {
+            100
+        } else {
+            16
+        };
+        let mut deadline = self.note.as_ref().map(|n| n.1);
+        for s in self.sessions.values() {
+            if s.waiting || s.processing.is_some() || !s.ready {
+                return 8;
+            }
+            for t in [s.next, s.expiry].into_iter().flatten() {
+                deadline = Some(deadline.map_or(t, |d| d.min(t)));
+            }
+        }
+        if let Some(at) = deadline {
+            delay = delay.min(at.saturating_sub(now).max(8));
+        }
+        delay
+    }
     fn tick(&mut self, now: u64) {
-        if !self.armed.is_empty() {
+        if self.follow.is_some() || !self.armed.is_empty() {
             self.dirty_focus(focus::current(), now)
         } else {
             self.front = None;
@@ -471,6 +515,7 @@ impl Host {
             }
             self.captures.clear();
         }
+        self.reload_tick(now);
         let capturing = self.sessions.values().any(|s| s.view.is_some());
         if self.capturing != capturing {
             self.capturing = capturing;
@@ -597,7 +642,7 @@ impl Host {
                         if STOP_PENDING.load(Ordering::SeqCst) > 0 {
                             continue;
                         }
-                        if self.armed.contains(&id)
+                        if (self.follow.is_some() || self.armed.contains(&id))
                             && (focus_lost || focus::current() != self.front)
                         {
                             focus_lost = true;
@@ -652,21 +697,30 @@ impl Host {
             if !surface.ready || !surface.dirty {
                 return true;
             }
-            let mut known = HashSet::new();
+            let mut known = HashMap::new();
             let mut layers = vec![];
             for (c, s) in &sessions {
                 if s.layer.is_null() {
                     continue;
                 }
-                known.insert(s.id);
-                let mut layer = s.render(c, !surface.known.contains(&s.id));
-                if let Some((_, id, x, y)) = &self.anchor {
-                    if *id == c.id {
-                        layer["x"] = json!(x);
-                        layer["y"] = json!(y);
-                    }
+                let (x, y) = self
+                    .anchor
+                    .as_ref()
+                    .filter(|a| a.1 == c.id)
+                    .map_or((c.x, c.y), |a| (a.2, a.3));
+                let hidden = s.hidden || self.hidden_all;
+                let stamp = (s.serial, x, y, c.zoom, hidden);
+                known.insert(s.id, stamp);
+                if surface.known.get(&s.id) == Some(&stamp) {
+                    surface.reused += 1;
+                    layers.push(json!({"id":s.id,"hidden":hidden,"keep":true}));
+                } else {
+                    surface.submitted += 1;
+                    let mut layer = s.render(c, !surface.known.contains_key(&s.id));
+                    layer["x"] = json!(x);
+                    layer["y"] = json!(y);
+                    layers.push(layer);
                 }
-                layers.push(layer);
             }
             if let Some((_, _, layer)) = note {
                 layers.push(layer.clone())

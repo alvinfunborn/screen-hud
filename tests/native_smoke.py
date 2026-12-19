@@ -111,6 +111,12 @@ try {
   const saved=await call("save",{config,start:true});
   if(saved.states[4].session!==page.states[4].session||saved.counts[key]!==1)throw Error("Live settings");
   await send({html:page.states[4],applied:saved.library.scenes[saved.library.active].instances[3].settings});
+  const arranged=await call("move",{id:4,x:40,y:42,zoom:145,index:3});
+  if(arranged.states[4].session!==page.states[4].session||arranged.library.scenes[arranged.library.active].instances[3].zoom!==145)
+    throw Error("Layout changed the session");
+  let badZoom=false;
+  try{await call("move",{id:4,zoom:0})}catch{badZoom=true}
+  if(!badZoom)throw Error("Invalid zoom accepted");
   const moved=await window.__TAURI_INTERNALS__.invoke("pick_region",{key,instance:4});
   if(moved!==null)throw Error("Anchor cancellation");
   const muted=await call("toggle_layers");

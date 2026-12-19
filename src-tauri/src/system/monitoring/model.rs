@@ -32,6 +32,8 @@ impl Rect {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Instance {
+    #[serde(default = "default_zoom")]
+    pub zoom: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub application: Option<String>,
     pub id: u64,
@@ -46,6 +48,9 @@ pub struct Instance {
     pub settings: BTreeMap<String, serde_json::Value>,
     pub x: u32,
     pub y: u32,
+}
+fn default_zoom() -> u32 {
+    100
 }
 pub fn display<'a>(displays: &'a [MonitorInfo], key: &Option<String>) -> Result<&'a MonitorInfo> {
     let mut matches = displays.iter().filter(|m| Some(&m.key) == key.as_ref());
@@ -62,7 +67,10 @@ impl Instance {
             "Invalid instance name"
         );
         ensure!(
-            self.x <= 100 && self.y <= 100 && (10..=100).contains(&self.scale),
+            (25..=300).contains(&self.zoom)
+                && self.x <= 100
+                && self.y <= 100
+                && (10..=100).contains(&self.scale),
             "Invalid scale or position"
         );
         ensure!(
@@ -116,6 +124,8 @@ impl Instance {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Scene {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<String>,
     pub name: String,
     pub instances: Vec<Instance>,
 }
@@ -129,6 +139,7 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             scenes: vec![Scene {
+                application: None,
                 name: "Default".into(),
                 instances: Vec::new(),
             }],

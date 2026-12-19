@@ -37,6 +37,14 @@ def test():
         raw = (Path(tmp) / "studio.test.page-1.0.0.hudplugin").read_text(encoding="utf8")
         assert set(json.loads(json.loads(raw)["payload"])) == {"manifest", "html"}
         assert "NOT_FOR_DISTRIBUTION" not in raw
+        cli("release", page, "--repository", "studio/plugins", "--out", tmp)
+        entry = json.loads((Path(tmp)/"studio.test.page-1.0.0.entry.json").read_text(encoding="utf8"))
+        assert entry["sha256"] == json.loads(raw)["sha256"] and entry["repository"] == "studio/plugins"
+        cli("release", page, "--repository", "invalid", "--out", tmp, ok=False)
+        report = subprocess.run([sys.executable, "sdk/hud.py", "replay", "plugins/Clock", "--profile"],
+                                cwd=ROOT, capture_output=True, text=True, check=True, timeout=10)
+        assert len(report.stdout.splitlines()) == 3
+        assert json.loads(report.stderr.splitlines()[-1])["worker_roundtrip_ms"]["p95"] > 0
         cli("env", page, ok=False)
         cli("replay", page, ok=False)
         hybrid = Path(tmp) / "Hybrid"

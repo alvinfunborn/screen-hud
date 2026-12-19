@@ -73,6 +73,7 @@ export type Plugin = {
   options: Record<string, string[]>;
 };
 export type Instance = {
+  zoom?: number;
   application?: string;
   name: string;
   plugin: string;
@@ -105,6 +106,7 @@ export type State = {
   bytes?: number;
 };
 export type Snapshot = {
+  rendering?: Record<string, { submitted: number; reused: number }>;
   telemetry?: Record<
     string,
     { backend: string; read: number; crop: number; p95: number; width: number; height: number }
@@ -113,6 +115,8 @@ export type Snapshot = {
   lastSync?: number;
   policyInvalid?: boolean;
   revision: number;
+  watching?: number[];
+  following?: boolean;
   hiddenAll?: boolean;
   recentExclusive?: boolean;
   revoked?: string[];
@@ -128,7 +132,7 @@ export type Snapshot = {
   states: Record<number, State>;
   counts: Record<string, number>;
   defaultScale: number;
-  library: { active: number; scenes: { name: string; instances: Instance[] }[] };
+  library: { active: number; scenes: { name: string; application?: string; instances: Instance[] }[] };
   events: { id: number; time: number; message: string }[];
   dropped: number;
 };

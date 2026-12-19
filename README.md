@@ -6,6 +6,12 @@ Build a Windows desktop workspace from independent overlays and event monitors. 
 
 ![Screen HUD with simulated dual displays](docs/control-panel.png)
 
+## Download 1.0
+
+Free for Windows x64 on [GitHub Releases](https://github.com/alvinfunborn/screen-hud/releases/latest) · [Installer](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/screen-hud_1.0.0_x64-setup.exe) · [Portable ZIP](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/ScreenHUD-1.0.0-windows-x64.zip). The host uses the [MIT license](LICENSE). Third-party plugins have their own terms.
+
+In **Manage scenes**, bind a scene to a running app, review the permissions and allow automatic switching. Switching away stops the scene. Use **Position layer** to move, resize or reorder an overlay. Prefer borderless fullscreen for games. Exclusive fullscreen can obscure desktop windows. See the [Windows test results](docs/windows-compatibility.md).
+
 ## Quick start
 
 Use Windows 10/11 x64 with WebView2. Extract the ZIP and run `screen-hud.exe` or use the installer. HTML layers require no Python. For packaged Python, install the managed runtime on demand in Settings. The desktop app starts with development folders disabled. Older [releases](https://github.com/alvinfunborn/screen-hud/releases) may use a different interface.

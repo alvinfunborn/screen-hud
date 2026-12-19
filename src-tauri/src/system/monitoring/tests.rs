@@ -27,6 +27,7 @@ fn config(p: &Plugin) -> Instance {
     let spec = &p.spec;
     Instance {
         application: None,
+        zoom: 100,
         id: 1,
         name: p.name.clone(),
         plugin: p.name.clone(),
@@ -55,6 +56,37 @@ fn config(p: &Plugin) -> Instance {
             .collect(),
     }
 }
+#[test]
+fn upgrade_previous_scene_preserves_layout_settings_and_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("library.json");
+    let p = plugin("Clock");
+    let mut lib = Library {
+        next: 2,
+        ..Library::default()
+    };
+    lib.edit().push(config(&p));
+    let mut old = json!(lib);
+    let instance = &mut old["scenes"][0]["instances"][0];
+    instance.as_object_mut().unwrap().remove("zoom");
+    instance["x"] = json!(37);
+    let bytes = serde_json::to_vec(&old).unwrap();
+    std::fs::write(&file, &bytes).unwrap();
+    let (mut upgrade, warning) = Library::open(&file).unwrap();
+    assert!(warning.is_none());
+    assert!(upgrade.scenes[0].application.is_none());
+    let c = &mut upgrade.edit()[0];
+    assert_eq!((c.x, c.zoom), (37, 100));
+    assert_eq!(c.settings, lib.get(1).unwrap().settings);
+    c.zoom = 301;
+    assert!(c.validate(&p.spec, &[m()]).is_err());
+    c.zoom = 155;
+    c.validate(&p.spec, &[m()]).unwrap();
+    upgrade.save(&file).unwrap();
+    assert_eq!(Library::load(&file).unwrap().get(1).unwrap().zoom, 155);
+    assert_eq!(std::fs::read(file.with_extension("bak")).unwrap(), bytes);
+}
+
 fn ready(name: &str, id: u64) -> Session {
     let p = plugin(name);
     let c = config(&p);
@@ -327,14 +359,14 @@ fn slow_plugin_cannot_block_replace_or_clear_a_sibling() {
     }
     assert!(h.sessions[&2].processing.is_some());
     let first = h.sessions[&1].id;
-    assert!(h.surfaces["A"].known.contains(&first));
+    assert!(h.surfaces["A"].known.contains_key(&first));
     h.tick(30000);
     assert_eq!(h.sessions[&2].delivered, 1);
     assert!(h.sessions[&2].skipped > 0);
     h.retire(2, "paused", None, true);
     h.paint(30001);
     assert!(!h.parked.contains_key(&2));
-    assert!(h.surfaces["A"].known.contains(&first));
+    assert!(h.surfaces["A"].known.contains_key(&first));
     assert!(start.elapsed() < Duration::from_secs(8));
     h.stop_all();
     assert!(h.sessions.is_empty() && h.surfaces.is_empty());
@@ -434,6 +466,17 @@ fn page_install_lifecycle_no_worker_or_capture() {
     assert_eq!(s.delivered, 0);
     let serial = s.serial;
     let session = s.id;
+    assert_eq!(h.wake_delay(100_000), 100);
+    let submitted = h.surfaces["A"].submitted;
+    h.dirty();
+    h.paint(100_000);
+    assert_eq!(h.surfaces["A"].submitted, submitted);
+    assert_eq!(h.surfaces["A"].reused, 1);
+    h.hidden_all = true;
+    h.dirty();
+    h.paint(100_000);
+    assert_eq!(h.surfaces["A"].submitted, submitted + 1);
+    h.hidden_all = false;
     for exclude in [false, true] {
         let mut next = json!(h.desktop);
         next["exclude"] = json!(exclude);
@@ -695,4 +738,103 @@ fn damaged_package_is_preserved_for_repair() {
         .unwrap()
         .path();
     assert_eq!(std::fs::read(backup).unwrap(), b"{broken");
+}
+
+#[test]
+fn routes_are_temporary_and_stop_revokes_future_activations() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("scenes.json");
+    let mut h = Host::load(file.clone()).unwrap();
+    h.refresh(vec![m()]);
+    let mut c = config(&plugin("Clock"));
+    c.id = 1;
+    let path = r"C:\Games\app.exe".to_string();
+    h.lib.scenes.push(model::Scene {
+        name: "Game".into(),
+        application: Some(path.clone()),
+        instances: vec![c],
+    });
+    h.lib.next = 2;
+    h.lib.save(&file).unwrap();
+    let request = json!({"op":"follow","approve":true,"revision":h.revision});
+    assert!(h.command(request.clone(), 0, true).is_err());
+    assert!(h
+        .command(
+            json!({"op":"follow","approve":true,"revision":999}),
+            0,
+            false
+        )
+        .is_err());
+    h.command(request, 0, false).unwrap();
+    h.dirty_focus(Some(path.clone()), 1);
+    assert!(h.sessions.is_empty());
+    h.dirty_focus(Some(path.clone()), 190);
+    assert!(h.sessions.contains_key(&1));
+    assert_eq!(h.lib.active, 1);
+    assert_eq!(Library::load(&file).unwrap().active, 0);
+    assert!(h
+        .command(json!({"op":"remove","id":1}), 191, false)
+        .is_err());
+    h.dirty_focus(None, 200);
+    assert!(h.sessions.is_empty() && h.approved.is_empty() && h.surfaces.is_empty());
+    assert_eq!(h.lib.active, 0);
+    h.dirty_focus(Some(path.clone()), 300);
+    h.dirty_focus(Some(path.clone()), 501);
+    assert!(h.sessions.contains_key(&1));
+    h.stop_all();
+    h.dirty_focus(Some(path), 801);
+    assert!(h.follow.is_none() && h.sessions.is_empty());
+    assert!(Host::load(file).unwrap().follow.is_none());
+}
+
+#[test]
+fn reload_is_opt_in_and_never_reauthorizes_manifest_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("Clock");
+    std::fs::create_dir(&dir).unwrap();
+    let clock = plugin("Clock");
+    for file in ["plugin.json", "screen_hud.py"] {
+        std::fs::copy(clock.path.join(file), dir.join(file)).unwrap();
+    }
+    let mut h = Host::load(root.path().join("scenes.json")).unwrap();
+    h.refresh(vec![m()]);
+    let local = Plugin::read(&dir).unwrap();
+    let c = config(&local);
+    h.plugins.insert(local.name.clone(), local);
+    h.lib.edit().push(c);
+    h.approved.insert(1);
+    h.start(1, 0).unwrap();
+    let first = h.sessions[&1].id;
+    let watch = json!({"op":"watch","id":1,"enabled":true});
+    assert!(h.command(watch.clone(), 0, true).is_err());
+    h.command(watch, 0, false).unwrap();
+    let entry = dir.join("screen_hud.py");
+    std::fs::write(
+        &entry,
+        format!(
+            "{}\n# test edit\n",
+            std::fs::read_to_string(&entry).unwrap()
+        ),
+    )
+    .unwrap();
+    for i in 1..100 {
+        h.reload_tick(i * 20);
+        if h.sessions[&1].id != first {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(h.sessions[&1].id, first);
+    let mut spec = json!(clock.spec);
+    spec["version"] = json!("9.1.0");
+    std::fs::write(dir.join("plugin.json"), spec.to_string()).unwrap();
+    for i in 101..200 {
+        h.reload_tick(i * 20);
+        if h.sessions.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(h.sessions.is_empty() && h.watch.ids.is_empty() && h.approved.is_empty());
+    assert_eq!(h.status[&1]["state"], "failed");
 }

@@ -1,6 +1,6 @@
 {
   "productName": "screen-hud",
-  "version": "0.2.1",
+  "version": "1.0.0",
   "identifier": "screen-hud",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -26,6 +26,7 @@
   "bundle": {
     "active": true,
     "useLocalToolsDir": true,
+    "resources": { "../LICENSE": "LICENSE" },
     "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
