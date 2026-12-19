@@ -14,11 +14,17 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "Duplicate JSON field")
+    return result
+
+
 def read_index(path):
     require(path.stat().st_size <= LIMIT, "Index exceeds 1 MiB")
-    doc = json.loads(path.read_text(encoding="utf-8-sig"))
-    require(set(doc) == {"format", "entries", "sequence", "revoked"} and doc["format"] == 1, "Unsupported index")
-    require(type(doc["sequence"]) is int and doc["sequence"]>0, "Invalid sequence")
+    doc = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    require(set(doc) == {"format", "entries", "sequence", "revoked"} and type(doc["format"]) is int and doc["format"] == 1, "Unsupported index")
+    require(type(doc["sequence"]) is int and 0 < doc["sequence"] < 2**64, "Invalid sequence")
     require(isinstance(doc["revoked"],list) and all(re.fullmatch("[0-9a-f]{64}",h) for h in doc["revoked"]), "Bad revocation list")
     rows = doc["entries"]
     require(isinstance(rows, list) and len(rows) <= 1000, "Too many entries")
@@ -40,21 +46,21 @@ def read_index(path):
         require(re.fullmatch("[0-9a-f]{64}", row["sha256"]), "Invalid SHA-256")
         require(row["sha256"] not in doc["revoked"], "Revoked release")
         # The v1 catalog included an obsolete author field. Ignore it during migration.
-        row.pop("publisher", None)
+        require(isinstance(row.pop("publisher", ""), str), "Invalid legacy publisher")
         by_id[key] = row
     return by_id
 
 
 def verify_package(row, raw):
     require(len(raw) <= LIMIT, "Package exceeds 1 MiB")
-    package = json.loads(raw)
-    require(set(package) - {"proof"} == {"format", "payload", "sha256"} and package["format"] == 1, "Bad envelope")
+    package = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+    require(set(package) - {"proof"} == {"format", "payload", "sha256"} and type(package["format"]) is int and package["format"] == 1, "Bad envelope")
     digest = hashlib.sha256(package["payload"].encode()).hexdigest()
     require(row["sha256"] == digest == package["sha256"], "Checksum mismatch")
-    body = json.loads(package["payload"])
+    body = json.loads(package["payload"], object_pairs_hook=unique_fields)
     manifest = body["manifest"]
     runtime = manifest.get("runtime", "python")
-    require(runtime == row["runtime"] and manifest.get("title", manifest["id"]) == row["title"]
+    require(type(manifest["api"]) is int and runtime == row["runtime"] and manifest.get("title", manifest["id"]) == row["title"]
             and all(row[k] == manifest[k] for k in ("id", "api", "version")), "Metadata mismatch")
     deps = manifest.get("dependencies", [])
     require(isinstance(deps, list) and len(deps)<=128 and all(isinstance(d,str) and len(d)<320 and
@@ -65,15 +71,15 @@ def verify_package(row, raw):
 
 
 def validate(index, previous=None, packages=None, download=False):
+    # Validate before comparing. Python treats True, 1 and 1.0 as equal.
+    current = read_index(index)
     old = read_index(previous) if previous else {}
     if previous:
         before = json.loads(previous.read_bytes())
         after = json.loads(index.read_bytes())
-        if after == before:
-            print("Unchanged index, metadata validation only")
-            return
-        require(after["sequence"] > before["sequence"] and set(before["revoked"])<=set(after["revoked"]), "Invalid sequence or removed revocation")
-    current = read_index(index)
+        if after != before:
+            require(after["sequence"] > before["sequence"] and set(before["revoked"]) <= set(after["revoked"]),
+                    "Invalid sequence or removed revocation")
     for key, row in current.items():
         if key in old and row != old[key]:
             prior = old[key]
