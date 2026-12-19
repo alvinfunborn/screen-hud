@@ -29,6 +29,7 @@ impl Surface {
                 .shadow(false)
                 .visible(false)
                 .focused(false)
+                .focusable(false)
                 .resizable(false)
                 .always_on_top(true)
                 .skip_taskbar(true)
@@ -40,10 +41,7 @@ impl Surface {
                 display.height as u32,
             ))?;
             window.set_ignore_cursor_events(true)?;
-            if let Err(e) = window.set_content_protected(exclude) {
-                log::warn!("Overlay capture exclusion unavailable: {}", e)
-            }
-            Ok(())
+            set_capture(&window, exclude)
         };
         if let Err(e) = setup() {
             let _ = window.destroy();
@@ -57,6 +55,10 @@ impl Surface {
             known: HashSet::new(),
             dirty: true,
         })
+    }
+    #[cfg(not(test))]
+    pub fn set_excluded(&self, exclude: bool) -> Result<()> {
+        set_capture(&self.window, exclude)
     }
     #[cfg(not(test))]
     pub fn paint(&mut self, layers: Vec<Value>) -> Result<()> {
@@ -73,8 +75,25 @@ impl Surface {
         Ok(())
     }
 }
+#[cfg(not(test))]
+fn set_capture(window: &WebviewWindow, exclude: bool) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    };
+    // Report Win32 errors synchronously before the window can be shown.
+    let affinity = if exclude {
+        WDA_EXCLUDEFROMCAPTURE
+    } else {
+        WDA_NONE
+    };
+    unsafe { SetWindowDisplayAffinity(window.hwnd()?, affinity) }
+        .map_err(|e| anyhow::anyhow!("Windows could not change HUD capture exclusion: {e}"))
+}
 #[cfg(test)]
 impl Surface {
+    pub fn set_excluded(&self, _: bool) -> Result<()> {
+        Ok(())
+    }
     pub fn open(display: &MonitorInfo, label: &str, exclude: bool) -> Result<Self> {
         let _ = exclude;
         anyhow::ensure!(display.width > 0, "Surface creation failed");

@@ -21,6 +21,9 @@ impl Host {
         let mut result = json!({"revision":self.revision,"now":now,
             "hiddenAll":self.hidden_all,"states":states,"counts":self.counts,"approved":self.approved,"bridge":self.bridge.is_some()});
         result["telemetry"] = json!(self.telemetry);
+        if !agent {
+            result["recentExclusive"] = json!(now < self.fullscreen_hint_until);
+        }
         if !agent && known == Some(self.revision) {
             result["partial"] = json!(true);
             return result;
@@ -389,9 +392,32 @@ impl Host {
                 let path = self.file.with_file_name("desktop.json");
                 let tmp = path.with_extension("tmp");
                 std::fs::write(&tmp, serde_json::to_vec(&next)?)?;
-                std::fs::rename(tmp, path)?;
-                if next.developer != self.desktop.developer || next.exclude != self.desktop.exclude
-                {
+                let change_capture = next.exclude != self.desktop.exclude
+                    && next.developer == self.desktop.developer;
+                if change_capture {
+                    // Keep live layers and the bridge intact. Never leave mixed protection
+                    // across monitors if Windows refuses one of the changes.
+                    if let Err(e) = self
+                        .surfaces
+                        .values()
+                        .try_for_each(|s| s.set_excluded(next.exclude))
+                    {
+                        self.stop_all();
+                        return Err(e);
+                    }
+                }
+                if let Err(e) = std::fs::rename(tmp, path) {
+                    if change_capture
+                        && self
+                            .surfaces
+                            .values()
+                            .any(|s| s.set_excluded(self.desktop.exclude).is_err())
+                    {
+                        self.stop_all();
+                    }
+                    return Err(e.into());
+                }
+                if next.developer != self.desktop.developer {
                     self.stop_all();
                     (self.plugins, self.issues) =
                         plugin::scan(&self.file.with_file_name("packages"), next.developer);

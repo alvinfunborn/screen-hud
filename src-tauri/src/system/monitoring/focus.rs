@@ -9,6 +9,12 @@ use windows::{
     },
 };
 
+// System-wide hint only. It cannot tell whether an individual layer is visible.
+pub fn exclusive_d3d() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
 fn executable(window: HWND) -> Option<String> {
     unsafe {
         if window.0.is_null() || !IsWindowVisible(window).as_bool() {

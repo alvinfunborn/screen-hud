@@ -109,9 +109,13 @@ export function Preferences({
       {confirm === field && (
         <div className="permissions">
           <p>
-            {zh
-              ? "更改此项会停止当前场景并关闭 MCP。"
-              : "This stops the current scene and turns off MCP."}
+            {field === "exclude"
+              ? zh
+                ? "更改立即作用于所有屏幕，正在录制或共享的画面也可能改变。"
+                : "This applies to every display immediately, including active recordings and shares."
+              : zh
+                ? "更改此项会停止当前场景并关闭 MCP。"
+                : "This stops the current scene and turns off MCP."}
           </p>
           {field === "developer" && !desktop.developer && (
             <p className="warn">
@@ -239,6 +243,12 @@ export function Preferences({
               ? "限制每个连续采集实例的最高频率。实际频率取决于硬件和插件处理时间。"
               : "Per continuous input. Actual frequency depends on hardware and processing time."}
           </p>
+          <h3>{zh ? "全屏游戏" : "Fullscreen games"}</h3>
+          <p>
+            {zh
+              ? "建议使用无边框全屏。独占全屏可能盖住 HUD，遇到这种情况可将图层输出到副屏。"
+              : "Use borderless fullscreen. Exclusive fullscreen may cover the HUD. You can also send layers to a second display."}
+          </p>
           <h3>{zh ? "录屏与共享" : "Recording and sharing"}</h3>
           {toggle(
             "exclude",
@@ -246,8 +256,8 @@ export function Preferences({
           )}
           <p>
             {zh
-              ? "部分录制软件会忽略这个请求。不要依赖 HUD 遮挡来保护共享画面。关闭后可能重复采集图层。"
-              : "Capture software may ignore this setting. Verify the receiver’s view. Including layers can create visual feedback."}
+              ? "想录入 HUD，可关闭排除并在 OBS 选择显示器采集。游戏或窗口采集可能看不到独立图层。关闭排除也可能造成重复采集。请检查成片，不要依靠 HUD 遮挡隐私。"
+              : "To include the HUD, turn exclusion off and try OBS Display Capture. Game or Window Capture may omit overlays. Check a test recording for feedback or sensitive content. Never rely on overlays for privacy."}
           </p>
           <h3>{zh ? "前台应用" : "Foreground app"}</h3>
           <p>
@@ -336,7 +346,7 @@ export function Preferences({
       {page === "updates" && (
         <>
           <div className="setting-row">
-            <strong>Screen HUD {release?.current ?? "0.2.0"}</strong>
+            <strong>Screen HUD {release?.current ?? "0.2.1"}</strong>
             <button disabled={busy} onClick={() => void check()}>
               {zh ? "检查更新" : "Check for updates"}
             </button>
@@ -389,7 +399,7 @@ export function Preferences({
 
 export function exportDiagnostics(d: Snapshot) {
   const data = {
-    version: "0.2.0",
+    version: "0.2.1",
     capture: Object.values(d.telemetry ?? {}),
     performance: d.desktop?.budget,
     webview: navigator.userAgent.match(/Edg\/[0-9.]+/)?.[0],
