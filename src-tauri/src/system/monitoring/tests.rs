@@ -772,6 +772,16 @@ fn routes_are_temporary_and_stop_revokes_future_activations() {
     assert!(h.sessions.contains_key(&1));
     assert_eq!(h.lib.active, 1);
     assert_eq!(Library::load(&file).unwrap().active, 0);
+    let session_id = h.sessions[&1].id;
+    let update = json!({"format":1,"sequence":42,"revoked":[],"entries":[]});
+    h.command(
+        json!({"op":"policy","index":update.to_string()}),
+        190,
+        false,
+    )
+    .unwrap();
+    assert!(h.follow.is_some());
+    assert_eq!(h.sessions[&1].id, session_id);
     assert!(h
         .command(json!({"op":"remove","id":1}), 191, false)
         .is_err());
@@ -808,6 +818,8 @@ fn reload_is_opt_in_and_never_reauthorizes_manifest_changes() {
     let watch = json!({"op":"watch","id":1,"enabled":true});
     assert!(h.command(watch.clone(), 0, true).is_err());
     h.command(watch, 0, false).unwrap();
+    h.apply_scan((h.plugins.clone(), vec![]));
+    assert!(h.approved.contains(&1) && h.watch.ids.contains(&1));
     let entry = dir.join("screen_hud.py");
     std::fs::write(
         &entry,

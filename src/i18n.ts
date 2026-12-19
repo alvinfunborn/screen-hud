@@ -260,6 +260,38 @@ export function language(value: string) {
   localStorage.setItem("lang", value);
   document.documentElement.lang = zh ? "zh-CN" : "en";
 }
+// Keep the original publisher name visible and searchable in both languages.
+const aliases = new Map([
+  ["Custom crosshair", "自定义准星"],
+  ["Focus ring", "聚焦圆环"],
+  ["Alignment guides", "对齐辅助线"],
+]);
+export function pluginLabel(name: string) {
+  const alias = aliases.get(name);
+  return zh && alias ? alias + " · " + name : name;
+}
+export function matchesPlugin(query: string, ...fields: (string | undefined)[]) {
+  const haystack = fields
+    .map((s) => s && s + " " + (aliases.get(s) ?? ""))
+    .join(" ")
+    .toLowerCase();
+  return query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => haystack.includes(word));
+}
+const access = new Map([
+  ["none", ["无需截图", "No capture"]],
+  ["geometry", ["仅屏幕尺寸", "Display size only"]],
+  ["region", ["选区像素", "Selected region"]],
+  ["screen", ["整屏像素", "Full display"]],
+  ["events", ["事件", "Events"]],
+  ["layer", ["桌面图层", "Desktop layer"]],
+]);
+export function accessLabel(value: string) {
+  return access.get(value)?.[zh ? 0 : 1] ?? value;
+}
 export function tr(value: string) {
   if (!zh) return value;
   const key = value.trim();

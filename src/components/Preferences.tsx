@@ -1,5 +1,5 @@
 import { version } from "../../package.json";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Snapshot, Command } from "../host";
 import { zh, language, tr } from "../i18n";
@@ -43,6 +43,10 @@ export function Preferences({
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
   const [confirm, ask] = useState("");
+  const prompt = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirm) prompt.current?.scrollIntoView({ block: "nearest" });
+  }, [confirm, page]);
   const packages = data.plugins.filter((p) => p.runtime !== "html" && p.digest);
   const desktop = data.desktop ?? {
     developer: false,
@@ -108,7 +112,7 @@ export function Preferences({
         <span>{label}</span>
       </label>
       {confirm === field && (
-        <div className="permissions">
+        <div ref={prompt} className="permissions">
           <p>
             {field === "exclude"
               ? zh
@@ -219,9 +223,31 @@ export function Preferences({
             "developer",
             zh ? "加载本地开发目录和旧版插件" : "Enable local development folders and legacy plugins",
           )}
-          <p>
-            {zh ? "默认仅加载从插件库或文件安装的包。" : "Only managed packages are loaded by default."}
-          </p>
+          {desktop.developer ? (
+            <div className="permissions">
+              <strong>{zh ? "本地开发目录" : "Local plugin folder"}</strong>
+              <code className="cli">{data.developerFolder}</code>
+              <button onClick={() => void invoke("open_plugins").catch((e) => fail(String(e)))}>
+                {tr("Open plugins folder")}
+              </button>
+              <p>
+                {zh
+                  ? "每个插件使用独立子目录，放入后点击侧栏刷新。上一级目录中有 sdk/hud.py 和 docs/sdk.md。"
+                  : "Use one subfolder per plugin, then rescan in the sidebar. Find sdk/hud.py and docs/sdk.md one level up."}
+              </p>
+              <p>
+                {zh
+                  ? "开发工具和本地 Python 插件需要系统 Python。托管环境仅用于已安装的包。"
+                  : "The CLI and local Python plugins use your system Python. Managed Python is for installed packages."}
+              </p>
+            </div>
+          ) : (
+            <p>
+              {zh
+                ? "默认仅加载从插件库或文件安装的包。"
+                : "Only managed packages are loaded by default."}
+            </p>
+          )}
           <small>Python · {env?.python ?? (zh ? "可按需安装" : "Optional")}</small>
         </>
       )}
@@ -352,7 +378,7 @@ export function Preferences({
               {zh ? "检查更新" : "Check for updates"}
             </button>
           </div>
-          <p>{zh?"免费开源桌面版 · MIT 许可证":"Free and open source · MIT license"}</p>
+          <p>{zh ? "免费开源桌面版 · MIT 许可证" : "Free and open source · MIT license"}</p>
           {release?.available ? (
             <button className="primary" disabled={busy} onClick={() => void check(release.available)}>
               {zh ? "下载安装包 " : "Download installer "}

@@ -770,6 +770,8 @@ nav button small {
   color: var(--mint);
 }
 .cli {
+  overflow-wrap: anywhere;
+  user-select: text;
   display: block;
   padding: 10px;
   background: #101418;

@@ -116,6 +116,7 @@ export type Snapshot = {
   policyInvalid?: boolean;
   revision: number;
   watching?: number[];
+  developerFolder?: string;
   following?: boolean;
   hiddenAll?: boolean;
   recentExclusive?: boolean;

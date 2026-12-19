@@ -154,6 +154,15 @@ async function check() {
     await p.getByLabel("Language").selectOption("zh");
     await p.getByText("全局快捷键").waitFor();
     await shot("preferences");
+    await p.getByLabel("加载本地开发目录和旧版插件").click();
+    const confirmDev = p.getByRole("button", { name: "确认更改" });
+    await confirmDev.waitFor();
+    assert(
+      await confirmDev.evaluate(
+        (el) => el.getBoundingClientRect().bottom <= el.closest("dialog").getBoundingClientRect().bottom,
+      ),
+    );
+    await click("取消");
     await p.keyboard.press("Escape");
     await click("设置");
     await p.getByLabel("Language").selectOption("en");
@@ -167,6 +176,9 @@ async function check() {
     await click("Browse plugins");
     await p.getByLabel("Search library").fill("no-such-entry");
     await p.getByText("No matching plugins", { exact: true }).waitFor();
+    await p.getByLabel("Search library").fill("准星 html");
+    await p.getByText("Custom crosshair", { exact: true }).waitFor();
+    assert.equal(await p.locator(".package-row").count(), 1);
     await p.getByLabel("Search library").fill("");
     await click("GitHub");
     const repo = p.getByLabel("GitHub repository");
@@ -184,6 +196,10 @@ async function check() {
     await p.getByLabel("Search index").fill("crosshair");
     await click("Download & review");
     await p.getByText(/studio\/plugins · index studio\/index/).waitFor();
+    await p.getByText(/Input · No capture · Output · Desktop layer/).waitFor();
+    await click("Back");
+    assert.equal(await p.getByLabel("Search index").inputValue(), "crosshair");
+    await p.getByText("Download & review").waitFor();
     await p.keyboard.press("Escape");
     await search.fill("missing plugin");
     await click("Clear search");
@@ -213,7 +229,7 @@ async function check() {
     await click("Hide all layers · input continues");
     await click("Show all layers");
     await click("Position Clock");
-    await p.getByRole("slider",{name:/Layer zoom/}).fill("150");
+    await p.getByRole("slider", { name: /Layer zoom/ }).fill("150");
     await p.getByText("Layer zoom · 150%").waitFor();
     await click("Move on desktop");
     await click("Pause Build indicator");

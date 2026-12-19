@@ -1,4 +1,4 @@
-import { zh, tr } from "../i18n";
+import { zh, tr, matchesPlugin, pluginLabel } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { Plugin } from "../host";
@@ -21,12 +21,24 @@ export function newer(version: string, current: string) {
   return false;
 }
 
+// The review panel replaces the list. Keep its browsing state in the parent
+// until the plugin center closes, without repeating network requests.
+export function useRegistryBrowser() {
+  const [name, setName] = useState(() => localStorage.getItem("registry") ?? official);
+  const [index, show] = useState<Release[]>();
+  const [query, search] = useState("");
+  const [updatesOnly, filterUpdates] = useState(false);
+  return { name, setName, index, show, query, search, updatesOnly, filterUpdates };
+}
+
 export function Registry({
+  browser,
   plugins,
   restore,
   inspect,
   add,
 }: {
+  browser: ReturnType<typeof useRegistryBrowser>;
   plugins: Plugin[];
   restore?: string;
   inspect: (raw: string, source: string) => Promise<void>;
@@ -39,10 +51,7 @@ export function Registry({
       mounted.current = false;
     };
   }, []);
-  const [name, setName] = useState(() => localStorage.getItem("registry") ?? official);
-  const [index, show] = useState<Release[]>();
-  const [query, search] = useState("");
-  const [updatesOnly, filterUpdates] = useState(false);
+  const { name, setName, index, show, query, search, updatesOnly, filterUpdates } = browser;
   const [status, setStatus] = useState("");
   const [error, fail] = useState("");
   const request = async (entry?: Release) => {
@@ -80,10 +89,7 @@ export function Registry({
     restore
       ? p.id === restore
       : (!updatesOnly || updates.has(p.id)) &&
-        [p.title, p.id, p.repository, p.runtime]
-          .join(" ")
-          .toLowerCase()
-          .includes(query.trim().toLowerCase()),
+        matchesPlugin(query, p.title, p.id, p.repository, p.runtime),
   );
   return (
     <>
@@ -110,6 +116,8 @@ export function Registry({
           disabled={!!status}
           onChange={(e) => {
             setName(e.target.value);
+            search("");
+            filterUpdates(false);
             show(undefined);
             fail("");
           }}
@@ -124,6 +132,7 @@ export function Registry({
           disabled={!!status}
           onClick={() => {
             setName(official);
+            filterUpdates(false);
             show(undefined);
             fail("");
             search("");
@@ -174,7 +183,7 @@ export function Registry({
         return (
           <div className="package-row" key={r.id}>
             <div className="package-info">
-              <strong>{r.title}</strong> <small>{r.version}</small>
+              <strong>{pluginLabel(r.title)}</strong> <small>{r.version}</small>
               <p>
                 {r.id} · {r.runtime} · API {r.api}
                 <br />

@@ -126,6 +126,14 @@ impl Plugin {
         }
         Ok(fs::read_to_string(self.path.join("screen_hud.html"))?)
     }
+    pub fn same_local_source(&self, other: &Self) -> bool {
+        self.digest.is_none()
+            && other.digest.is_none()
+            && self.path == other.path
+            && self.entry_digest.is_some()
+            && self.entry_digest == other.entry_digest
+            && self.spec == other.spec
+    }
     pub fn unchanged(&self) -> Result<bool> {
         if self.digest.is_some() {
             let disk = packages::load(&self.path)?;

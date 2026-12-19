@@ -5,12 +5,27 @@ impl Host {
         if self.follow.is_some() {
             self.stop_all();
         }
+        // A rescan for a new plugin should not disable unrelated live developer
+        // sessions. Never transfer authorization to another entry or source.
+        let retained: HashSet<_> = self
+            .sessions
+            .iter()
+            .filter_map(|(&id, s)| {
+                let p = catalog.0.get(&s.plugin.name)?;
+                (self.watch.ids.contains(&id)
+                    && self.approved.contains(&id)
+                    && !self.armed.contains(&id)
+                    && s.plugin.same_local_source(p))
+                .then_some(id)
+            })
+            .collect();
         self.watch = Default::default();
+        self.watch.ids = retained;
         (self.plugins, self.issues) = catalog;
         for id in self.armed.clone() {
             self.retire(id, "paused", Some("Review after scan"), false);
         }
-        self.approved.clear();
+        self.approved.retain(|id| self.watch.ids.contains(id));
         self.parked.clear();
         self.revision += 1;
     }
@@ -68,6 +83,9 @@ impl Host {
                 .collect();
             result["watching"] = json!(self.watch.ids);
             result["following"] = json!(self.follow.is_some());
+            if self.desktop.developer {
+                result["developerFolder"] = json!(plugin::primary_directory());
+            }
             result["desktop"] = json!(self.desktop);
             result["lastSync"] = json!(std::fs::metadata(
                 self.file.with_file_name("registry-checked")
@@ -267,7 +285,17 @@ impl Host {
                 let tmp = file.with_extension("tmp");
                 std::fs::write(&tmp, serde_json::to_vec(&json!({"index":v["index"]}))?)?;
                 std::fs::rename(tmp, file)?;
-                if self.follow.is_some() {
+                // New catalog entries alone do not invalidate scene consent.
+                if self.follow.is_some()
+                    && self
+                        .lib
+                        .scenes
+                        .iter()
+                        .filter(|scene| scene.application.is_some())
+                        .flat_map(|scene| &scene.instances)
+                        .filter_map(|c| self.plugins.get(&c.plugin)?.digest.as_ref())
+                        .any(|digest| policy.revoked.contains(digest))
+                {
                     self.stop_all();
                 }
                 self.policy = policy;

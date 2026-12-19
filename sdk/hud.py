@@ -264,7 +264,9 @@ def release_kit(path, spec, output, repository):
     part = r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}"
     if not repository or not re.fullmatch(part + "/" + part, repository):
         raise ValueError("Pass --repository owner/name")
-    title = spec.get("title", spec.get("id", ""))
+    if not spec.get("api") or not spec.get("id"):
+        raise ValueError('Release requires API 1 and a stable "id" in plugin.json, e.g. studio.example.timer')
+    title = spec.get("title", spec["id"])
     if not title.strip() or len(title) > 60:
         raise ValueError("Registry title must be 1–60 characters")
     asset, digest = pack(path, spec, output)

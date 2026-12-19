@@ -1,5 +1,5 @@
 import { Preferences, exportDiagnostics, Bindings, Release } from "./components/Preferences";
-import { zh, tr } from "./i18n";
+import { zh, tr, matchesPlugin, pluginLabel } from "./i18n";
 import PluginCenter from "./components/PluginCenter";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -181,7 +181,7 @@ function App() {
       ["screen", "region"].includes(d.plugins.find((p) => p.name === c.plugin)?.input ?? ""),
   );
   const matched = d.plugins.filter((p) =>
-    [p.title, p.name, p.description].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+    matchesPlugin(query, p.title, p.name, p.description, p.runtime),
   );
   const c = panel?.instance;
   const plugin = d.plugins.find((p) => p.name === c?.plugin);
@@ -278,12 +278,12 @@ function App() {
                   <button
                     key={p.name}
                     title={p.description}
-                    aria-label={p.title || p.name}
+                    aria-label={pluginLabel(p.title || p.name)}
                     onClick={() => edit(defaultInstance(d, p, selectedKey))}
                   >
                     <Icon name={p.runtime === "html" ? "html" : p.name} />
                     <span>
-                      {p.title || p.name}
+                      {pluginLabel(p.title || p.name)}
                       <small>
                         {p.runtime === "html"
                           ? tr("HTML · No capture")
@@ -686,16 +686,28 @@ function App() {
                 </button>
               )}
               {state(c.id).error && <p className="warn">{state(c.id).error}</p>}
-              {plugin && !plugin.digest && plugin.runtime !== "html" && state(c.id).error && (
-                <p>
-                  {tr(
-                    "Check the plugin locally and replay it with synthetic input to see the full traceback.",
-                  )}
+              {plugin && !plugin.digest && d.desktop?.developer && (
+                <details open={!!state(c.id).error}>
+                  <summary>{zh ? "开发与打包" : "Develop and package"}</summary>
+                  <p>
+                    {zh
+                      ? "在开发目录的上一级使用 PowerShell。仅对可信 Python 代码运行回放。"
+                      : "Use PowerShell one level above the plugin folder. Replay only trusted Python code."}
+                  </p>
                   <code className="cli">
-                    python sdk/hud.py check "plugins/{plugin.name}"<br />
-                    python sdk/hud.py replay "plugins/{plugin.name}"
+                    {[
+                      "check",
+                      ...(plugin.runtime === "html" ? [] : ["replay"]),
+                      ...(plugin.api === 1 ? ["pack"] : []),
+                    ].map((op) => (
+                      <span key={op}>
+                        python sdk/hud.py {op} &apos;{plugin.path.replace(/'/g, "''")}&apos;
+                        {op === "replay" && " --profile"}
+                        <br />
+                      </span>
+                    ))}
                   </code>
-                </p>
+                </details>
               )}
               {d.desktop?.developer &&
                 plugin?.api === 1 &&

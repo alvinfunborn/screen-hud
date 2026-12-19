@@ -2,6 +2,12 @@
 
 插件自己实现 HUD，Screen HUD 管理桌面窗口、显示器、锚点、实例设置、数据和生命周期。建议先从 [准星清单](https://github.com/alvinfunborn/screen-hud-plugins/blob/main/Crosshair/plugin.json) 和 [Canvas 页面](https://github.com/alvinfunborn/screen-hud-plugins/blob/main/Crosshair/screen_hud.html) 开始。
 
+## 安装版与便携版开发
+
+从 1.0.1 起，两种桌面包都带有命令行工具。打开「设置 → 通用 → 加载本地开发目录和旧版插件」，确认后点击「打开插件目录」。在它的上一级目录（包含 `screen-hud.exe`、`sdk` 和 `plugins`）打开 PowerShell，运行 `python sdk/hud.py --help`。也可以在源码仓库根目录使用同样的命令。CLI 需要本机 Python，纯 HTML 插件的日常使用不需要 Python。
+
+安装版只扫描安装目录内的 `plugins`。把项目复制进去或在那里开发，点击侧栏刷新。每个插件使用单独的子目录，不要将个人文件放进分发包。开始运行后，可在实例「…」查看本地检查、回放和打包命令。请自行备份开发源码，尤其是在卸载或更换安装目录之前。
+
 ## 选择运行方式
 
 | `runtime` | 插件文件（都需要 `plugin.json`） | 适用场景 |
@@ -16,7 +22,7 @@ python sdk/hud.py check plugins/Badge
 python sdk/hud.py pack plugins/Badge --out packages
 ```
 
-在设置中启用开发目录，再刷新左侧插件列表，点击 Badge 并选择 **Run HTML preview**。开发目录可以不填 `id`，此时目录名就是场景引用的标识。分发前确定稳定的反向域名 ID，显示名称另用 `title`。同一个 ID 只保留一个来源。已安装包优先，本地冲突会显示在扫描问题中。测试安装包时先把开发目录移出 `plugins/` 再刷新，或使用另一份便携版。
+在设置中启用开发目录，再刷新左侧插件列表，点击 Badge 查看编辑器预览。开发目录可以不填 `id`，此时目录名就是场景引用的标识。分发前确定稳定的反向域名 ID，显示名称另用 `title`。同一个 ID 只保留一个来源。已安装包优先，本地冲突会显示在扫描问题中。测试安装包时先把开发目录移出 `plugins/` 再刷新，或关闭开发模式再导入（便携版默认也使用同一个用户数据目录）。
 
 ## 在 Screen HUD 里配置插件
 
@@ -59,9 +65,9 @@ ScreenHUD.onUpdate(({settings}) => {
 
 ## 分发和安装
 
-`pack` 生成版本化的 `.hudplugin` 文件，只收录清单和运行方式要求的入口文件，最大 1 MiB。可直接分享文件，也可以发布到自己的仓库并按[公共索引流程](host-review.md)申请收录。分发无需注册、证书或密钥。发布新版本前提高 `version`（例如 `1.0.1`），保持 ID 和运行方式稳定。模型、第三方库和其他资源不会自动打包。SHA-256 用于检查内容完整性，无法验证作者身份。
+`pack` 生成版本化的 `.hudplugin` 文件，只收录清单和运行方式要求的入口文件，最大 1 MiB。可直接分享文件，也可以发布到自己的仓库并按[公共索引流程](https://github.com/alvinfunborn/screen-hud/blob/main/docs/host-review.md)申请收录。分发无需注册、证书或密钥。发布新版本前提高 `version`（例如 `1.0.1`），保持 ID 和运行方式稳定。模型、第三方库和其他资源不会自动打包。SHA-256 用于检查内容完整性，无法验证作者身份。
 
-接收方打开 **Discover & install → Import .hudplugin**，核对来源、访问声明及版本。安装后在 **Installed** 选 **Add to scene**。更新和切换版本前先停止该插件的所有实例。支持切换至上一个版本。卸载移除包的两个版本，保留场景和独立 Python 环境。内置发现页是随应用发布的离线目录。GitHub 索引格式、版本化 Release 和独立分仓见[宿主评审](host-review.md)。
+接收方打开 **Discover & install → Import .hudplugin**，核对来源、访问声明及版本。安装后在 **Installed** 选 **Add to scene**。更新和切换版本前先停止该插件的所有实例。支持切换至上一个版本。卸载移除包的两个版本，保留场景和独立 Python 环境。内置发现页是随应用发布的离线目录。GitHub 索引格式、版本化 Release 和独立分仓见[宿主评审](https://github.com/alvinfunborn/screen-hud/blob/main/docs/host-review.md)。
 
 ### 准备 GitHub Release
 
@@ -76,7 +82,7 @@ python sdk/hud.py release plugins/MyClock --repository owner/repo --out packages
 
 ## Python 依赖
 
-本地开发目录使用 `python sdk/hud.py env plugins/Counter` 创建或查找 `.venv`。可用打印的解释器路径执行 `-m pip install`。本地目录和旧版插件保留用户权限。宿主优先使用 SDK 目录的虚拟环境，再查 `SCREENHUD_PYTHON`、宿主管理的 Python 和系统 `python`。
+本地开发目录使用 `python sdk/hud.py env plugins/Counter` 创建或查找 `.venv`。可用打印的解释器路径执行 `-m pip install`。本地目录和旧版插件保留用户权限。API 1 本地实例优先使用插件自身的 `.venv/Scripts/python.exe`，否则使用 `SCREENHUD_PYTHON` 指定的解释器或系统 `python`。已安装的包单独使用宿主管理的 Python。
 
 打包的 Python 由宿主在 Windows AppContainer 中启动，不授予网络能力。先在 **设置 → 运行环境** 下载托管 CPython 3.13.13 x64。无依赖包首次启动会准备容器，其他包需点击 **准备环境**。依赖位于 `packages/envs/<digest>/3.13.13`，每项必须使用 `name==1.2.3 --hash=sha256:<64位小写十六进制摘要>`，包含传递依赖。宿主按需获取 pip 和兼容 Windows x64、CPython 3.13 的 wheel，禁止源码构建。打包前检查格式，准备时才能确认下载、平台和摘要是否匹配。可在设置中修复解释器、查看占用、清理闲置环境。
 
@@ -85,7 +91,7 @@ python sdk/hud.py release plugins/MyClock --repository owner/repo --out packages
 在仓库根目录运行以下命令。创建命令不会覆盖已有目录。
 
 ```powershell
-python sdk/hud.py new plugins/MyClock
+python sdk/hud.py new plugins/MyClock --id studio.example.clock
 python sdk/hud.py check plugins/MyClock
 python sdk/hud.py replay plugins/MyClock --frames 3
 python sdk/hud.py replay plugins/Clock --set format=12h --frames 1

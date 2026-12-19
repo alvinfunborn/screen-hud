@@ -21,6 +21,8 @@ def main():
     files = {f"{prefix}/screen-hud.exe": BUILD / "screen-hud.exe",
              f"{prefix}/LICENSE": ROOT / "LICENSE",
              f"{prefix}/README.md": ROOT / "docs/windows.md"}
+    for name in ("sdk/hud.py", "sdk/worker.py", "sdk/screenhud.py", "docs/sdk.md"):
+        files[f"{prefix}/{name}"] = ROOT / name
     tmp = output.with_suffix(".partial")
     with ZipFile(tmp, "w", ZIP_DEFLATED) as z:
         for name, path in files.items():

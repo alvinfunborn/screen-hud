@@ -1,5 +1,5 @@
-import { zh, tr } from "../i18n";
-import { Registry, newer } from "./Registry";
+import { zh, tr, matchesPlugin, pluginLabel, accessLabel } from "../i18n";
+import { Registry, newer, useRegistryBrowser } from "./Registry";
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useEffect, useRef } from "react";
 import { Plugin, Snapshot, Command, Settings, defaultsFor } from "../host";
@@ -9,7 +9,7 @@ import { Icon } from "./Icon";
 type Entry = Plugin & { preview?: string };
 type Choice = { op: "install" | "rollback" | "uninstall"; plugin: Entry; raw?: string; source?: string };
 const query = <T,>(request: Record<string, unknown>) => invoke<T>("host", { request });
-const title = (p: Plugin) => p.title || p.name;
+const title = (p: Plugin) => pluginLabel(p.title || p.name);
 
 function Preview({ html, settings }: { html: string; settings: Settings }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -78,6 +78,7 @@ export default function PluginCenter({
   add: (p: Plugin) => void;
 }) {
   const [catalog, setCatalog] = useState<Entry[]>([]);
+  const browser = useRegistryBrowser();
   const [filter, setFilter] = useState("");
   const [tab, setTab] = useState<"discover" | "installed" | "registry">("discover");
   const installed = tab === "installed";
@@ -93,12 +94,7 @@ export default function PluginCenter({
   }, [data.policyInvalid]);
   const local = data.plugins.filter((p) => p.digest);
   const matches = (installed ? local : catalog).filter((p) =>
-    restore
-      ? p.name === restore
-      : [p.name, title(p), p.runtime, p.description]
-          .join(" ")
-          .toLowerCase()
-          .includes(filter.trim().toLowerCase()),
+    restore ? p.name === restore : matchesPlugin(filter, p.name, p.title, p.runtime, p.description),
   );
   const current = (p: Plugin) => data.plugins.find((row) => row.name === p.name);
   const choose = (next?: Choice) => {
@@ -207,9 +203,9 @@ export default function PluginCenter({
               </div>
               <div>
                 {tr("Input · ")}
-                {p.input}
+                {accessLabel(p.input)}
                 {tr(" · Output · ")}
-                {p.output}
+                {accessLabel(p.output)}
               </div>
               <div>
                 {tr("Network · ")}
@@ -298,13 +294,25 @@ export default function PluginCenter({
   return (
     <div className="center">
       <div className="library-bar">
-        <button aria-pressed={tab === "discover"} onClick={() => setTab("discover")}>
+        <button
+          aria-pressed={tab === "discover"}
+          onClick={() => {
+            if (tab !== "discover") setFilter("");
+            setTab("discover");
+          }}
+        >
           {tr("Discover")}
         </button>
         <button aria-pressed={tab === "registry"} onClick={() => setTab("registry")}>
           GitHub
         </button>
-        <button aria-pressed={installed} onClick={() => setTab("installed")}>
+        <button
+          aria-pressed={installed}
+          onClick={() => {
+            if (!installed) setFilter("");
+            setTab("installed");
+          }}
+        >
           {tr("Installed · ")}
           {local.length}
         </button>
@@ -337,7 +345,13 @@ export default function PluginCenter({
         </p>
       )}
       {tab === "registry" ? (
-        <Registry plugins={data.plugins} restore={restore} inspect={reviewFile} add={add} />
+        <Registry
+          browser={browser}
+          plugins={data.plugins}
+          restore={restore}
+          inspect={reviewFile}
+          add={add}
+        />
       ) : (
         <>
           <p>
