@@ -96,7 +96,7 @@ export function Registry({
       <p>
         {name.trim().toLowerCase() === official
           ? zh
-            ? "从 GitHub 获取公开目录，同时同步撤回记录。"
+            ? "连接后可浏览更多插件并检查更新。"
             : "Load the public catalog and sync revoked releases."
           : zh
             ? "任何人都可以维护索引。请自行核对来源与权限。"
@@ -185,7 +185,7 @@ export function Registry({
             <div className="package-info">
               <strong>{pluginLabel(r.title)}</strong> <small>{r.version}</small>
               <p>
-                {r.id} · {r.runtime} · API {r.api}
+                {r.id}
                 <br />
                 {r.repository}
                 {existing && tr(" · Installed ") + existing.version}

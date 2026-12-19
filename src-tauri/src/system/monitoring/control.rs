@@ -63,6 +63,13 @@ impl Host {
                 .map(|c| json!({"id":c.id,"name":c.name,"plugin":c.plugin,"trigger":c.trigger}))
                 .collect::<Vec<_>>());
         } else {
+            let setup: HashSet<_> = self
+                .plugins
+                .values()
+                .filter(|p| plugin::runtime::needs_setup(p))
+                .map(|p| p.name.as_str())
+                .collect();
+            result["needsSetup"] = json!(setup);
             let blocked: BTreeMap<_, _> = self
                 .lib
                 .current()
@@ -73,7 +80,7 @@ impl Host {
                         Some(p) if self.revoked(p) => {
                             "Release revoked. Update or uninstall.".into()
                         }
-                        Some(p) if plugin::runtime::needs_setup(p) => {
+                        Some(p) if setup.contains(p.name.as_str()) => {
                             "Prepare managed Python in Settings".into()
                         }
                         Some(p) => c.validate(&p.spec, &self.displays).err()?.to_string(),

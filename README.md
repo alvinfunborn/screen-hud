@@ -14,9 +14,9 @@ In **Manage scenes**, bind a scene to a running app, review the permissions and 
 
 ## Quick start
 
-Use Windows 10/11 x64 with WebView2. Extract the ZIP and run `screen-hud.exe` or use the installer. HTML layers require no Python. For packaged Python, install the managed runtime on demand in Settings. The desktop app starts with development folders disabled. Older [releases](https://github.com/alvinfunborn/screen-hud/releases) may use a different interface.
+Use Windows 10/11 x64 with WebView2. Extract the ZIP and run `screen-hud.exe` or use the installer. Included overlays work offline. If a plugin needs a download, the editor will offer it before you start. Older [releases](https://github.com/alvinfunborn/screen-hud/releases) may use a different interface.
 
-Try **Discover & install → Custom crosshair → Review → Install → Add to scene**. Change the color, gap and line width in the preview, then choose **Add & start**. Use the sliders button on any instance to edit its settings. Closing the editor discards unsaved changes.
+Try **Discover & install → Custom crosshair → Install & customize**. Change the color, gap and line width in the preview, then choose **Add & start**. Use the sliders button on any instance to edit its settings. Closing the editor discards unsaved changes.
 
 ![Live settings preview with demo data](docs/customize.png)
 

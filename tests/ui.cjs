@@ -64,13 +64,26 @@ async function check() {
           dropped: 0,
           library: { active: 0, scenes: [{ name: "Workspace", instances }] },
         };
+        window.requireComponent = () => {
+          const clock = plugins.find((p) => p.name === "Clock");
+          clock.digest = "local-test";
+          d.needsSetup = ["Clock"];
+          window.actions = [];
+        };
         window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
         window.__TAURI_INTERNALS__ = {
           metadata: { currentWindow: { label: "main" } },
           transformCallback: () => 1,
           invoke: async (cmd, args = {}) => {
             if (cmd === "shortcuts") return { bindings: [], active: [] };
-            if (cmd === "runtime") return { python: "3.13.3", uv: true };
+            if (cmd === "runtime") {
+              if (window.actions) {
+                window.actions.push(args.action);
+                if (args.action === "prepare") d.needsSetup = [];
+                return {};
+              }
+              return { python: "3.13.3" };
+            }
             if (cmd === "finish_selection") {
               window.selectionResult = args;
               return;
@@ -150,11 +163,12 @@ async function check() {
     await p.getByText("Allow automatic switching").waitFor();
     await p.keyboard.press("Escape");
     await click("Settings");
-    await p.getByText("Python · 3.13.3").waitFor();
+    assert.equal(await p.getByText(/Python|AppContainer|legacy plugins/).count(), 0);
     await p.getByLabel("Language").selectOption("zh");
     await p.getByText("全局快捷键").waitFor();
     await shot("preferences");
-    await p.getByLabel("加载本地开发目录和旧版插件").click();
+    await click("开发者");
+    await p.getByLabel("加载本地插件").click();
     const confirmDev = p.getByRole("button", { name: "确认更改" });
     await confirmDev.waitFor();
     assert(
@@ -280,9 +294,9 @@ async function check() {
     await p.setViewportSize({ width: 1020, height: 660 });
     await p.frameLocator(".page-preview").first().locator("canvas").waitFor();
     await shot("library");
-    await p.getByRole("button", { name: "Review", exact: true }).first().click();
-    await click("Install");
-    await click("Add to scene");
+    await p.getByRole("button", { name: "Install & customize", exact: true }).first().click();
+    await p.getByText("Add & start").waitFor();
+    assert(!/HTML|Python|AppContainer/.test(await p.getByRole("dialog").innerText()));
     const canvas = p.frameLocator(".page-preview").locator("canvas");
     await canvas.waitFor();
     const gap = p.getByRole("slider", { name: "Gap (px)" });
@@ -336,6 +350,15 @@ async function check() {
     await click("Install");
     await click("Review settings");
     assert.equal(await gap.inputValue(), "6");
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => window.requireComponent());
+    await click("Rescan plugins");
+    await click("Clock");
+    await p.getByLabel("Instance name").fill("Keep settings");
+    await click("Download components");
+    await p.getByText("Add & start").waitFor();
+    assert.equal(await p.getByLabel("Instance name").inputValue(), "Keep settings");
+    assert.deepEqual(await p.evaluate(() => window.actions), ["check", "download", "prepare"]);
     await p.keyboard.press("Escape");
     await p.addInitScript(() => {
       window.screenHudSize = [1500, 1000];

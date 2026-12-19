@@ -1,4 +1,4 @@
-import { zh, tr, matchesPlugin, pluginLabel, accessLabel } from "../i18n";
+import { zh, tr, matchesPlugin, pluginLabel, accessLabel, caption } from "../i18n";
 import { Registry, newer, useRegistryBrowser } from "./Registry";
 import { invoke } from "@tauri-apps/api/core";
 import { useState, useEffect, useRef } from "react";
@@ -59,7 +59,7 @@ export function PagePreview({ plugin, settings }: { plugin: Plugin; settings: Se
             .catch((e) => fail(String(e)))
         }
       >
-        {tr("Run HTML preview")}
+        {zh ? "运行预览" : "Run preview"}
       </button>
       {error || (zh ? "使用当前设置运行插件页面。" : "Runs the plugin page with these settings.")}
     </div>
@@ -133,6 +133,18 @@ export default function PluginCenter({
       wait(false);
     }
   };
+  const addBundled = async (p: Entry) => {
+    if (busy) return;
+    wait(true);
+    try {
+      if (
+        await send({ op: "install", plugin: p.name, expected: null, bundled: p.name, digest: p.digest })
+      )
+        add(p);
+    } finally {
+      wait(false);
+    }
+  };
   const apply = async () => {
     if (!choice || busy) return;
     const p = choice.plugin;
@@ -183,23 +195,19 @@ export default function PluginCenter({
           {label} {title(p)}
         </h3>
         <div className="permissions">
-          <strong>{p.name}</strong>
-          {op === "rollback"
-            ? p.version + " → " + p.previous
-            : op === "install" && old
-              ? old.version + " → " + p.version
-              : p.version}{" "}
-          · {p.runtime}
-          <div>{p.description}</div>
+          <strong>
+            {op === "rollback"
+              ? p.version + " → " + p.previous
+              : op === "install" && old
+                ? old.version + " → " + p.version
+                : p.version}
+          </strong>
+          <div>{caption(p.description)}</div>
           {op === "install" && (
             <>
               <div>
                 {tr("Source ·")}{" "}
-                {choice.source
-                  ? choice.source
-                  : choice.raw
-                    ? tr("Local file")
-                    : tr("Included with Screen HUD")}
+                {choice.source || (choice.raw ? tr("Local file") : tr("Included with Screen HUD"))}
               </div>
               <div>
                 {tr("Input · ")}
@@ -207,37 +215,57 @@ export default function PluginCenter({
                 {tr(" · Output · ")}
                 {accessLabel(p.output)}
               </div>
-              <div>
-                {tr("Network · ")}
-                {p.network.join(", ") || (zh ? "未声明" : "none declared")}
-              </div>
-              <div>
-                {tr("Files · ")}
-                {p.files.join(", ") || (zh ? "未声明" : "none declared")}
-              </div>
-              <div>
-                {tr("Dependencies · ")}
-                {p.dependencies.join(", ") || (zh ? "未声明" : "none declared")}
-              </div>
-              <small>SHA-256 · {p.digest}</small>
+              {!!p.network.length && (
+                <div>
+                  {tr("Network · ")}
+                  {p.network.join(", ")}
+                </div>
+              )}
+              {!!p.files.length && (
+                <div>
+                  {tr("Files · ")}
+                  {p.files.join(", ")}
+                </div>
+              )}
+              {python && (
+                <div>
+                  {zh
+                    ? "插件在隔离环境中运行，无法直接联网。首次使用可能需要下载组件。"
+                    : "Runs in isolation without network access. First use may require a download."}
+                </div>
+              )}
             </>
           )}
-        </div>
-        {op === "install" ? (
-          <p>
-            {tr(
-              "Installation does not run the plugin. Only start code from sources you trust. A checksum does not verify the publisher.",
+          <details>
+            <summary>{zh ? "技术信息" : "Technical details"}</summary>
+            <small>
+              {p.name} · {p.runtime}
+            </small>
+            {!!p.dependencies.length && (
+              <small>
+                {tr("Dependencies · ")}
+                {p.dependencies.join(", ")}
+              </small>
             )}
-          </p>
-        ) : (
-          <p>
-            {op === "uninstall"
-              ? tr(
-                  "Removes both package versions. Saved scene entries and any Python environments stay on disk.",
-                )
+            <small>SHA-256 · {p.digest}</small>
+            <small>
+              {zh
+                ? "校验和只验证文件完整性，不能确认作者身份。"
+                : "Checksums do not verify the publisher."}
+            </small>
+          </details>
+        </div>
+        <p>
+          {op === "install"
+            ? zh
+              ? "安装后不会自动启动。请核对来源。"
+              : "Check the source. Installation does not start this plugin."
+            : op === "uninstall"
+              ? zh
+                ? "移除当前和备份版本，保留场景设置与已下载的组件。"
+                : "Removes both versions. Scene settings and downloaded components stay on disk."
               : tr("Your scene settings stay saved. Review the new version before starting.")}
-          </p>
-        )}
+        </p>
         {!!users.length && (
           <p>
             {tr("Used in ")}
@@ -271,9 +299,7 @@ export default function PluginCenter({
         {python && (
           <label className="trust-check">
             <input type="checkbox" checked={trust} onChange={(e) => accept(e.target.checked)} />
-            {zh
-              ? "允许在 Windows AppContainer 中运行此 Python 包。"
-              : "Allow this Python package to run in Windows AppContainer."}
+            {zh ? "我信任此来源，允许运行此插件。" : "I trust this source and allow this plugin to run."}
           </label>
         )}
         <div className="actions">
@@ -356,8 +382,12 @@ export default function PluginCenter({
         <>
           <p>
             {installed
-              ? tr("Managed packages only. Local development folders stay in the sidebar.")
-              : tr("Included with Screen HUD · HTML pages · No Python or capture required")}
+              ? zh
+                ? "选择插件添加到当前场景。"
+                : "Pick a plugin to add to this scene."
+              : zh
+                ? "随应用提供，可离线使用，无需截图。"
+                : "Included overlays work offline without capturing your screen."}
           </p>
           {installed && !local.length && (
             <div className="empty">{tr("Install a plugin from Discover or import a file.")}</div>
@@ -371,7 +401,7 @@ export default function PluginCenter({
             <input
               type="search"
               aria-label={zh ? "搜索插件库" : "Search library"}
-              placeholder={zh ? "按名称、功能或运行环境搜索" : "Search by name, description or runtime"}
+              placeholder={zh ? "搜索插件名称或功能" : "Search by name or feature"}
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
             />
@@ -395,7 +425,7 @@ export default function PluginCenter({
                 )}
                 <div className="package-info">
                   <strong>{title(p)}</strong> <small>{p.version}</small>
-                  <p>{installed ? p.name + " · " + p.runtime : p.description}</p>
+                  <p>{caption(p.description)}</p>
                   {!installed && existing && existing.digest !== p.digest && (
                     <p className="warn">
                       {tr("Active source · ")}
@@ -426,6 +456,14 @@ export default function PluginCenter({
                     !existing.digest) ? (
                   <button className="primary" onClick={() => add(existing)}>
                     {restore ? tr("Review settings") : tr("Add to scene")}
+                  </button>
+                ) : !restore && !installed && !existing && p.runtime === "html" && p.input === "none" ? (
+                  <button
+                    className="primary"
+                    disabled={busy || data.policyInvalid}
+                    onClick={() => void addBundled(p)}
+                  >
+                    {zh ? "安装并设置" : "Install & customize"}
                   </button>
                 ) : (
                   <button className="primary" onClick={() => choose({ op: "install", plugin: p })}>
