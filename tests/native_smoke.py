@@ -1,5 +1,7 @@
 """Windows integration run. Use the local debug binary and an isolated scene directory."""
+import hashlib
 import json
+import uuid
 import os
 from pathlib import Path
 import subprocess
@@ -124,6 +126,38 @@ try {
   const removed=await call("uninstall",{plugin:p.name,expected:p.digest});
   if(!removed.blocked[4]?.includes("Missing plugin"))throw Error("Missing package not flagged");
   await send({partial:JSON.stringify(partial).length,full:JSON.stringify(d).length,missing:removed.blocked[4]});
+  if(window.testRuntime){
+    const raw=await (await fetch("/managed-package")).text();
+    const p=await call("inspect",{package:raw});
+    const info=[p.name,p.digest];
+    const run=action=>window.__TAURI_INTERNALS__.invoke("runtime",{action,info,progress:"__CHANNEL__:99"});
+    const install={plugin:p.name,package:raw,digest:p.digest};
+    let blocked=false;
+    try{await call("install",install)}catch(e){blocked=String(e).includes("Confirm Python access")}
+    if(!blocked)throw Error("Expected Python access prompt");
+    await call("install",{...install,trustPython:true});
+    const prepared=await run("prepare");
+    if(!prepared.envs.some(e=>e.digest===p.digest&&e.ready))throw Error("Container not ready");
+    const repaired=await run("download");
+    if(repaired.envs.some(e=>e.digest===p.digest&&e.ready))throw Error("Stale runtime marker");
+    const saved=await call("save",{config:{...clock,plugin:p.name,name:"Managed clock"},start:true});
+    const id=saved.library.scenes[saved.library.active].instances.find(c=>c.plugin===p.name).id;
+    for(let i=0;i<100;i++){
+      await sleep(100);
+      const row=(await call("snapshot")).states[id];
+      if(row.state==="failed")throw Error(row.error);
+      if(row.last!=null)break;
+      if(i===99)throw Error("Managed worker timed out");
+    }
+    const checked=await run("check");
+    if(!checked.envs.some(e=>e.digest===p.digest&&e.ready))throw Error("Generation not refreshed");
+    await call("stop",{id});
+    await call("remove",{id});
+    await call("uninstall",{plugin:p.name,expected:p.digest});
+    await sleep(750);
+    if((await run("remove")).envs.some(e=>e.digest===p.digest))throw Error("Environment retained");
+    await send({managedLifecycle:true});
+  }
   await call("bridge",{enabled:true});
   await send({mcp:true});
   for(let i=0;i<60;i++){
@@ -156,6 +190,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(f"<script>window.testRuntime={int(RUNTIME)};window.online={int(ONLINE)};window.soak={SOAK}</script>".encode())
             self.wfile.write(SHELL)
+        elif self.path == "/managed-package" and RUNTIME:
+            # Reuse Clock in memory. A fresh ID keeps profile cleanup isolated from user installs.
+            path = ROOT / "plugins/Clock"
+            manifest = json.loads((path / "plugin.json").read_bytes())
+            manifest["id"] = "test.clock." + "r" + uuid.uuid4().hex
+            payload = json.dumps(dict(manifest=manifest, python=(path / "screen_hud.py").read_text(encoding="utf8")))
+            digest = hashlib.sha256(payload.encode()).hexdigest()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(dict(format=1, payload=payload, sha256=digest)).encode())
         elif self.path == "/test-package":
             self.send_response(200)
             self.end_headers()
