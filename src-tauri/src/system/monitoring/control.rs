@@ -22,6 +22,11 @@ impl Host {
             "hiddenAll":self.hidden_all,"states":states,"counts":self.counts,"approved":self.approved,"bridge":self.bridge.is_some()});
         result["telemetry"] = json!(self.telemetry);
         if !agent {
+            result["rendering"] = json!(self
+                .surfaces
+                .iter()
+                .map(|(key, s)| (key, json!({"submitted":s.submitted,"reused":s.reused})))
+                .collect::<BTreeMap<_, _>>());
             result["recentExclusive"] = json!(now < self.fullscreen_hint_until);
         }
         if !agent && known == Some(self.revision) {
@@ -247,7 +252,9 @@ impl Host {
                 let key = self
                     .surfaces
                     .iter()
-                    .find(|(_, surface)| v["label"] == surface.label && surface.known.contains(&id))
+                    .find(|(_, surface)| {
+                        v["label"] == surface.label && surface.known.contains_key(&id)
+                    })
                     .map(|(key, _)| key);
                 if let Some(s) = self.sessions.values_mut().find(|s| {
                     key.is_some() && s.target.as_ref() == key && s.id == id && s.html.is_some()

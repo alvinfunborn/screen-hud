@@ -401,6 +401,7 @@ export function exportDiagnostics(d: Snapshot) {
   const data = {
     version: "0.2.1",
     capture: Object.values(d.telemetry ?? {}),
+    rendering: Object.values(d.rendering ?? {}),
     performance: d.desktop?.budget,
     webview: navigator.userAgent.match(/Edg\/[0-9.]+/)?.[0],
     displays: d.displays.map((m) => [m.width, m.height, m.scale_factor, d.counts[m.key] ?? 0]),

@@ -73,6 +73,7 @@ export type Plugin = {
   options: Record<string, string[]>;
 };
 export type Instance = {
+  zoom?: number;
   application?: string;
   name: string;
   plugin: string;
@@ -105,6 +106,7 @@ export type State = {
   bytes?: number;
 };
 export type Snapshot = {
+  rendering?: Record<string, {submitted:number;reused:number}>;
   telemetry?: Record<
     string,
     { backend: string; read: number; crop: number; p95: number; width: number; height: number }

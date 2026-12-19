@@ -27,6 +27,7 @@ fn config(p: &Plugin) -> Instance {
     let spec = &p.spec;
     Instance {
         application: None,
+        zoom: 100,
         id: 1,
         name: p.name.clone(),
         plugin: p.name.clone(),
@@ -327,14 +328,14 @@ fn slow_plugin_cannot_block_replace_or_clear_a_sibling() {
     }
     assert!(h.sessions[&2].processing.is_some());
     let first = h.sessions[&1].id;
-    assert!(h.surfaces["A"].known.contains(&first));
+    assert!(h.surfaces["A"].known.contains_key(&first));
     h.tick(30000);
     assert_eq!(h.sessions[&2].delivered, 1);
     assert!(h.sessions[&2].skipped > 0);
     h.retire(2, "paused", None, true);
     h.paint(30001);
     assert!(!h.parked.contains_key(&2));
-    assert!(h.surfaces["A"].known.contains(&first));
+    assert!(h.surfaces["A"].known.contains_key(&first));
     assert!(start.elapsed() < Duration::from_secs(8));
     h.stop_all();
     assert!(h.sessions.is_empty() && h.surfaces.is_empty());
@@ -434,6 +435,17 @@ fn page_install_lifecycle_no_worker_or_capture() {
     assert_eq!(s.delivered, 0);
     let serial = s.serial;
     let session = s.id;
+    assert_eq!(h.wake_delay(100_000), 100);
+    let submitted = h.surfaces["A"].submitted;
+    h.dirty();
+    h.paint(100_000);
+    assert_eq!(h.surfaces["A"].submitted, submitted);
+    assert_eq!(h.surfaces["A"].reused, 1);
+    h.hidden_all = true;
+    h.dirty();
+    h.paint(100_000);
+    assert_eq!(h.surfaces["A"].submitted, submitted + 1);
+    h.hidden_all = false;
     for exclude in [false, true] {
         let mut next = json!(h.desktop);
         next["exclude"] = json!(exclude);

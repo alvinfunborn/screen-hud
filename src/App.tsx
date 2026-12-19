@@ -856,6 +856,10 @@ function App() {
                   {tr("Display ")}
                   {m.id + 1} · {d.counts[m.key] ?? 0}
                   {tr(" captures")}
+                  {d.rendering?.[m.key] && <small className="capture-stats">
+                    {zh ? "图层提交 " : "Layer updates "}{d.rendering[m.key].submitted}
+                    {zh ? " · 复用 " : " · reused "}{d.rendering[m.key].reused}
+                  </small>}
                   {d.telemetry?.[m.key] && (
                     <small className="capture-stats">
                       {d.telemetry[m.key].backend} · {d.telemetry[m.key].width} ×{" "}

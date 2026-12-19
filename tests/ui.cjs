@@ -367,6 +367,8 @@ async function check() {
     const hud = p.frameLocator("iframe").locator("canvas");
     await hud.waitFor();
     await hud.evaluate(() => (window.loadedOnce = true));
+    await p.evaluate(() => window.renderLayers([{id:3,keep:true}]));
+    assert.equal(await hud.evaluate(() => window.loadedOnce),true);
     await p.evaluate((layer) => window.renderLayers([layer]), {
       ...layer,
       serial: 2,

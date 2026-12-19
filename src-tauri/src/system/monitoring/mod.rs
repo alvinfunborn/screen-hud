@@ -74,11 +74,7 @@ pub fn initialize() -> Result<(), Box<dyn std::error::Error>> {
             let mut bridge_poll = 0;
             let mut scan: Option<PendingScan> = None;
             loop {
-                let delay = if host.sessions.values().any(|s| s.worker.is_some()) {
-                    8
-                } else {
-                    60
-                };
+                let delay = host.wake_delay(start.elapsed().as_millis() as u64);
                 let message = rx.recv_timeout(Duration::from_millis(delay));
                 let now = start.elapsed().as_millis() as u64;
                 if now >= refresh {
@@ -452,6 +448,29 @@ impl Host {
         self.revision += 1;
         Ok(())
     }
+    // Incoming host commands wake the channel immediately. Only pending worker
+    // replies need fast polling. A static desktop can sleep between deadlines.
+    fn wake_delay(&self, now: u64) -> u64 {
+        let mut delay = if self.armed.is_empty() && self.sessions.values().all(|s| s.view.is_none())
+        {
+            100
+        } else {
+            16
+        };
+        let mut deadline = self.note.as_ref().map(|n| n.1);
+        for s in self.sessions.values() {
+            if s.waiting || s.processing.is_some() || !s.ready {
+                return 8;
+            }
+            for t in [s.next, s.expiry].into_iter().flatten() {
+                deadline = Some(deadline.map_or(t, |d| d.min(t)));
+            }
+        }
+        if let Some(at) = deadline {
+            delay = delay.min(at.saturating_sub(now).max(8));
+        }
+        delay
+    }
     fn tick(&mut self, now: u64) {
         if !self.armed.is_empty() {
             self.dirty_focus(focus::current(), now)
@@ -652,21 +671,30 @@ impl Host {
             if !surface.ready || !surface.dirty {
                 return true;
             }
-            let mut known = HashSet::new();
+            let mut known = HashMap::new();
             let mut layers = vec![];
             for (c, s) in &sessions {
                 if s.layer.is_null() {
                     continue;
                 }
-                known.insert(s.id);
-                let mut layer = s.render(c, !surface.known.contains(&s.id));
-                if let Some((_, id, x, y)) = &self.anchor {
-                    if *id == c.id {
-                        layer["x"] = json!(x);
-                        layer["y"] = json!(y);
-                    }
+                let (x, y) = self
+                    .anchor
+                    .as_ref()
+                    .filter(|a| a.1 == c.id)
+                    .map_or((c.x, c.y), |a| (a.2, a.3));
+                let hidden = s.hidden || self.hidden_all;
+                let stamp = (s.serial, x, y, c.zoom, hidden);
+                known.insert(s.id, stamp);
+                if surface.known.get(&s.id) == Some(&stamp) {
+                    surface.reused += 1;
+                    layers.push(json!({"id":s.id,"hidden":hidden,"keep":true}));
+                } else {
+                    surface.submitted += 1;
+                    let mut layer = s.render(c, !surface.known.contains_key(&s.id));
+                    layer["x"] = json!(x);
+                    layer["y"] = json!(y);
+                    layers.push(layer);
                 }
-                layers.push(layer);
             }
             if let Some((_, _, layer)) = note {
                 layers.push(layer.clone())

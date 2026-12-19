@@ -3,9 +3,11 @@ use crate::app::AppState;
 use crate::monitor::MonitorInfo;
 use anyhow::Result;
 use serde_json::Value;
-use std::{collections::HashSet, time::Instant};
+use std::{collections::HashMap, time::Instant};
 #[cfg(not(test))]
 use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+pub type Stamp = (u64, u32, u32, u32, bool);
 
 pub struct Surface {
     #[cfg(not(test))]
@@ -13,7 +15,9 @@ pub struct Surface {
     pub label: String,
     pub ready: bool,
     pub created: Instant,
-    pub known: HashSet<u64>,
+    pub known: HashMap<u64, Stamp>,
+    pub submitted: u64,
+    pub reused: u64,
     pub dirty: bool,
 }
 
@@ -52,7 +56,9 @@ impl Surface {
             label: label.into(),
             ready: false,
             created: Instant::now(),
-            known: HashSet::new(),
+            known: HashMap::new(),
+            submitted: 0,
+            reused: 0,
             dirty: true,
         })
     }
@@ -101,7 +107,9 @@ impl Surface {
             label: label.into(),
             ready: true,
             created: Instant::now(),
-            known: HashSet::new(),
+            known: HashMap::new(),
+            submitted: 0,
+            reused: 0,
             dirty: true,
         })
     }
