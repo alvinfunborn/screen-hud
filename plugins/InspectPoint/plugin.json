@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "version": "1.0.0",
+  "description": "Read the center color once on request",
+  "input": "region",
+  "output": "layer",
+  "trigger": "manual",
+  "interval": 1000,
+  "network": [],
+  "files": [],
+  "dependencies": [],
+  "options": {}
+}

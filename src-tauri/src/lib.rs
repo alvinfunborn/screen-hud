@@ -1,12 +1,11 @@
+mod api;
+mod app;
+mod config;
 mod monitor;
 mod overlay;
-mod app;
-mod api;
+mod plugin;
 mod system;
 mod utils;
-mod config;
-mod plugin;
-mod python;
 
 pub fn run() {
     app::run();

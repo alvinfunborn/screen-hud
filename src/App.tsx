@@ -1,658 +1,936 @@
-import { useState, useEffect, useRef } from "react";
+import { Preferences, exportDiagnostics, Bindings, Release } from "./components/Preferences";
+import { zh, tr } from "./i18n";
+import PluginCenter from "./components/PluginCenter";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import { TitleBar } from "./components/TitleBar";
+import DisplayMap from "./components/DisplayMap";
+import { Icon } from "./components/Icon";
+import { Editor, Layout, Permissions } from "./components/Editor";
+import { Snapshot, Instance, Command, route, defaultInstance, availableName, nextAnchor } from "./host";
 import "./App.css";
-import PythonInstallationProgress from "./components/PythonInstallationProgress";
-import iconSvg from "./assets/icon.svg";
 
-// 动态渲染插件信息的组件
-function PluginInfoDisplay({ data }: { data: any }) {
+type Panel = { title: string; mode: string; instance?: Instance; args?: Record<string, unknown> };
+function Modal({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
   return (
-    <div className="plugin-info">
-      <pre className="plugin-info-json">
-        {JSON.stringify(data, null, 2)}
-      </pre>
-    </div>
+    <dialog aria-label={title} ref={ref} onClose={close}>
+      <h2>
+        {title}
+        <button aria-label={tr("Close dialog")} onClick={close}>
+          <Icon name="close" />
+        </button>
+      </h2>
+      {children}
+    </dialog>
   );
 }
-
-// 统一封装 tauri invoke 调用，输出耗时与错误
-async function invokeWithLog<T>(cmd: string, args?: any): Promise<T> {
-	const t0 = performance.now();
-	console.info(`[tauri] invoke -> ${cmd}`, args ?? {});
-	try {
-		const res = await invoke<T>(cmd as any, args);
-		const ms = Math.round(performance.now() - t0);
-		if (ms > 50) {
-			console.info(`[tauri] invoke <- ${cmd} ok (${ms} ms)`);
-		} else {
-			console.debug(`[tauri] invoke <- ${cmd} ok (${ms} ms)`);
-		}
-		return res;
-	} catch (e) {
-		const ms = Math.round(performance.now() - t0);
-		console.error(`[tauri] invoke <- ${cmd} failed (${ms} ms)`, e);
-		throw e;
-	}
-}
-
-type MonitorInfo = {
-  id: number;
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  scale_factor: number;
-};
-
-type Rect = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-};
-
-type FaceAngleItem = Rect & {
-  angle: number; // degrees, CCW positive
-};
-
-type ImagePayload = {
-  width: number;
-  height: number;
-  data: number[]; // BGRA
-};
-
-// 后端直接 emit Vec<Rect>，前端按数组解析
-// type FrameInfo = Record<string, Rect[]>;
 
 function App() {
-  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
-  const [plugins, setPlugins] = useState<string[]>([]);
-  const [activeHud, setActiveHud] = useState<string>("default");
-  const [isMaximized, setIsMaximized] = useState<boolean>(false);
-  // 记录每个显示器运行的插件：monitorId -> pluginName
-  const [monitorPlugins, setMonitorPlugins] = useState<Record<number, string>>({});
-  const [faceRects, setFaceRects] = useState<Rect[]>([]);
-  const [faceAngles, setFaceAngles] = useState<FaceAngleItem[]>([]);
-  const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>({ width: 800, height: 400 });
-  const imageCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [toast, setToast] = useState<string>("");
-  
-  // 新增：插件标签滚动相关状态
-  const [canScrollLeft, setCanScrollLeft] = useState<boolean>(false);
-  const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
-  const pluginTabsRef = useRef<HTMLDivElement | null>(null);
-  
-  // 新增：插件信息悬停相关状态
-  const [pluginInfo, setPluginInfo] = useState<any>(null);
-  const [hoveredPlugin, setHoveredPlugin] = useState<string | null>(null);
-  const [tooltipPosition, setTooltipPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const [hideTimeout, setHideTimeout] = useState<NodeJS.Timeout | null>(null);
-
-  // 计算当前运行中的显示器集合（用于兼容现有逻辑）
-  const runningSet = new Set(Object.keys(monitorPlugins).map(Number));
-
-  // 窗口控制
-  const handleMinimize = async () => {
-    try { await getCurrentWindow().minimize(); } catch (e) { console.error(e); }
-  };
-  const handleMaximize = async () => {
+  const sceneRef = useRef<number | undefined>(undefined);
+  const [data, setData] = useState<Snapshot>();
+  const [bindings, setBindings] = useState<Bindings>();
+  const [release, setRelease] = useState<Release>();
+  const [syncError, syncFail] = useState("");
+  useEffect(() => {
+    void invoke<Bindings>("shortcuts", { detail: true })
+      .then(setBindings)
+      .catch((e) => report(String(e)));
+  }, []);
+  useEffect(() => {
+    if (!data?.desktop?.updates) return;
+    void invoke<Release>("updates", { download: null })
+      .then(setRelease)
+      .catch(() => syncFail(zh ? "未能检查宿主更新" : "Host update check failed"));
+  }, [data?.desktop?.updates]);
+  useEffect(() => {
+    if (!data?.desktop?.sync) return;
+    const sync = () =>
+      void invoke("registry", { repository: "alvinfunborn/screen-hud-registry", selection: null })
+        .then(() => syncFail(""))
+        .catch(() => syncFail(zh ? "撤回记录同步失败" : "Revocation sync failed"));
+    sync();
+    const timer = setInterval(sync, 21600000);
+    return () => clearInterval(timer);
+  }, [data?.desktop?.sync]);
+  const conflict = bindings?.bindings?.some((key) => key && !bindings.active.includes(key));
+  const [panel, open] = useState<Panel>();
+  const [selected, select] = useState<string | null>(null);
+  const [error, report] = useState("");
+  const [scanNote, setScanNote] = useState("");
+  useEffect(() => {
+    if (!scanNote) return;
+    const t = window.setTimeout(() => setScanNote(""), 3500);
+    return () => window.clearTimeout(t);
+  }, [scanNote]);
+  const [query, search] = useState("");
+  const [sceneName, nameScene] = useState("");
+  const lock = useRef(0);
+  const [stopping, setStopping] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const latest = useRef(0);
+  const polling = useRef(false);
+  const known = useRef<number | undefined>(undefined);
+  const request: Command = async (request) => {
+    const write = request.op !== "snapshot";
+    const emergency = request.op === "stop_all";
+    if (!emergency && (lock.current || (!write && polling.current))) return false;
+    if (emergency) setStopping(true);
+    if (!write) polling.current = true;
+    if (write) {
+      lock.current++;
+      setWriting(true);
+      report("");
+    }
+    const seq = ++latest.current;
     try {
-      const win = getCurrentWindow();
-      const isMax = await win.isMaximized();
-      if (isMax) {
-        await win.unmaximize();
-        setIsMaximized(false);
-      } else {
-        await win.maximize();
-        setIsMaximized(true);
+      const next = await invoke<Snapshot>("host", { request });
+      if (seq !== latest.current) return false;
+      if (!next.partial && sceneRef.current !== undefined && sceneRef.current !== next.library.active) {
+        open(undefined);
+        select(null);
+        report("");
       }
-    } catch (e) { console.error(e); }
-  };
-  const handleClose = async () => {
-    try { await getCurrentWindow().close(); } catch (e) { console.error(e); }
-  };
-
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast("") , 1800);
-  };
-
-  // 新增：加载插件信息
-  const loadPluginInfo = async (pluginName: string) => {
-    try {
-      const info = await invokeWithLog<any>("get_plugin_info", { hud: pluginName });
-      setPluginInfo(info);
+      if (!next.partial) sceneRef.current = next.library.active;
+      known.current = next.revision;
+      setData((prev) => (next.partial && prev ? { ...prev, ...next } : next));
+      if (request.op === "save" && (request.config as Instance).id === 0) {
+        select(null);
+        document.querySelector(".instances")?.scrollTo({ top: 0 });
+      }
+      if (request.op === "scan") {
+        search("");
+        setScanNote(tr("Scanned · ") + next.plugins.length + (zh ? " 个可用" : " available"));
+      }
+      return true;
     } catch (e) {
-      console.error("Failed to load plugin info:", e);
-      setPluginInfo(null);
+      if (seq === latest.current) report(String(e));
+      return false;
+    } finally {
+      if (emergency) setStopping(false);
+      if (write) {
+        if (--lock.current === 0) setWriting(false);
+      } else polling.current = false;
     }
   };
-
-  // 新增：处理插件标签鼠标悬停
-  const handlePluginHover = (pluginName: string, event: React.MouseEvent) => {
-    // 清除之前的隐藏定时器
-    if (hideTimeout) {
-      clearTimeout(hideTimeout);
-      setHideTimeout(null);
-    }
-    
-    setHoveredPlugin(pluginName);
-    const rect = event.currentTarget.getBoundingClientRect();
-    setTooltipPosition({
-      x: rect.left + rect.width / 2,
-      y: rect.bottom + 4  // 减少间距，让鼠标更容易移动到tooltip
-    });
-    loadPluginInfo(pluginName);
-  };
-
-  // 新增：处理插件标签鼠标离开
-  const handlePluginLeave = () => {
-    // 延迟隐藏，给用户时间移动到tooltip
-    const timeout = setTimeout(() => {
-      setHoveredPlugin(null);
-      setPluginInfo(null);
-      setHideTimeout(null);
-    }, 300); // 300ms延迟
-    setHideTimeout(timeout);
-  };
-
-  // 新增：处理tooltip鼠标进入
-  const handleTooltipEnter = () => {
-    // 清除隐藏定时器
-    if (hideTimeout) {
-      clearTimeout(hideTimeout);
-      setHideTimeout(null);
-    }
-  };
-
-  // 新增：处理tooltip鼠标离开
-  const handleTooltipLeave = () => {
-    setHoveredPlugin(null);
-    setPluginInfo(null);
-    setHideTimeout(null);
-  };
-
-  // Load monitors on component mount
   useEffect(() => {
-    loadMonitors();
-  }, []);
-
-  // 清理定时器
-  useEffect(() => {
+    const refresh = () => {
+      if (!document.hidden) void request({ op: "snapshot", known: known.current });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 750);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
-      if (hideTimeout) {
-        clearTimeout(hideTimeout);
-      }
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
     };
-  }, [hideTimeout]);
-
-  // Load plugins in background after monitors are loaded
-  useEffect(() => {
-    if (monitors.length > 0) {
-      // 延迟加载插件，避免阻塞主界面
-      const timer = setTimeout(() => {
-        loadPlugins();
-      }, 100);
-      return () => clearTimeout(timer);
-    }
-  }, [monitors.length]);
-
-  const loadPlugins = async () => {
-    const MAX_RETRIES = 5; // 减少重试次数，因为现在应该能立即获取到插件列表
-    const RETRY_DELAY = 200; // 减少延迟时间
-    
-    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-      try {
-        console.log(`[plugins] Loading attempt ${attempt}/${MAX_RETRIES}`);
-        const items = await invokeWithLog<string[]>("list_plugins");
-        
-        // 检查是否获取到了插件列表
-        if (items && items.length > 0) {
-          console.log(`[plugins] Successfully loaded ${items.length} plugins:`, items);
-          setPlugins(items);
-          // 确保 activeHud 有效：若不在列表中则切换为第一个插件
-          setActiveHud((prev) => (items.includes(prev) ? prev : (items[0] ?? "default")));
-          return; // 成功获取，退出重试循环
-        } else {
-          console.log(`[plugins] Attempt ${attempt}: No plugins found, retrying...`);
-        }
-      } catch (e) {
-        console.error(`[plugins] Attempt ${attempt} failed:`, e);
-      }
-      
-      // 如果不是最后一次尝试，等待后重试
-      if (attempt < MAX_RETRIES) {
-        console.log(`[plugins] Waiting ${RETRY_DELAY}ms before retry...`);
-        await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
-      }
-    }
-    
-    // 所有重试都失败了，使用默认插件
-    console.error("[plugins] All retry attempts failed, using default plugin");
-    setPlugins(["default"]);
-    setActiveHud("default");
+  }, []);
+  const close = () => {
+    open(undefined);
+    report("");
   };
-
-  // 全局监听 frame_info（与具体显示器无关）
-  useEffect(() => {
-    const un1 = listen<string>('toast', (event) => {
-      const msg = (event as any).payload as string;
-      showToast(msg || '');
-    });
-    const unlisten = listen<Rect[]>("frame_info", (event) => {
-      const payload = (event as any).payload as unknown;
-      const rects = Array.isArray(payload) ? (payload as Rect[]) : [];
-      setFaceRects(rects);
-    });
-    
-    return () => {
-      (un1 as any).then((fn: any) => fn()).catch((err: any) => console.error('Failed to cleanup toast listener', err));
-      (unlisten as any).then((fn: any) => fn()).catch((err: any) => console.error("Failed to cleanup frame_info listener", err));
-    };
-  }, []);
-
-  useEffect(() => {
-    const unlisten = listen<FaceAngleItem[]>("frame_info_angle", (event) => {
-      const payload = (event as any).payload as unknown;
-      const items = Array.isArray(payload) ? (payload as FaceAngleItem[]) : [];
-      const sanitized = items.map((it) => ({
-        x: Math.round(Number((it as any).x) || 0),
-        y: Math.round(Number((it as any).y) || 0),
-        width: Math.max(1, Math.round(Number((it as any).width) || 0)),
-        height: Math.max(1, Math.round(Number((it as any).height) || 0)),
-        angle: Number((it as any).angle) || 0,
-      }));
-      setFaceAngles(sanitized);
-    });
-    return () => {
-      (unlisten as any).then((fn: any) => fn()).catch((err: any) => console.error("Failed to cleanup frame_info_angle listener", err));
-    };
-  }, []);
-
-  // 全局监听 image 事件并绘制到画布（选择运行集中第一个显示器位置）
-  useEffect(() => {
-    const draw = (img: ImagePayload) => {
-      const canvas = imageCanvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      const { width, height, data } = img;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
-      const src = data as number[];
-      const rgba = new Uint8ClampedArray(width * height * 4);
-      // Convert BGRA -> RGBA
-      for (let i = 0, j = 0; i < src.length; i += 4, j += 4) {
-        const b = src[i];
-        const g = src[i + 1];
-        const r = src[i + 2];
-        const a = src[i + 3];
-        rgba[j] = r;
-        rgba[j + 1] = g;
-        rgba[j + 2] = b;
-        rgba[j + 3] = a;
-      }
-      const imageData = new ImageData(rgba, width, height);
-      ctx.putImageData(imageData, 0, 0);
-    };
-
-    const unlistenPromise = listen<ImagePayload>("image", (event) => {
-      const payload = (event as any).payload as unknown as ImagePayload;
-      draw(payload);
-    });
-    return () => {
-      (unlistenPromise as any).then((fn: any) => fn()).catch((err: any) => console.error("Failed to cleanup image listener", err));
-    };
-  }, []);
-
-  // Measure viewport size for scaling
-  useEffect(() => {
-    // 初始化窗口最大化状态，并监听尺寸变化以同步按钮图标（支持双击标题栏等外部变化）
-    const win = getCurrentWindow();
-    win.isMaximized().then(setIsMaximized).catch(() => {});
-    const unlistenPromise = (win as any).listen?.('tauri://resize', async () => {
-      try { setIsMaximized(await win.isMaximized()); } catch {}
-    });
-    return () => { (unlistenPromise as any)?.then?.((f: any) => f()); };
-  }, []);
-
-  // Measure viewport size for scaling
-  useEffect(() => {
-    const updateSize = () => {
-      if (viewportRef.current) {
-        const rect = viewportRef.current.getBoundingClientRect();
-        setViewportSize({ width: rect.width, height: rect.height });
-      }
-    };
-    updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
-  }, [monitors.length]);
-
-  const loadMonitors = async () => {
-    try {
-      const monitorList = await invokeWithLog<MonitorInfo[]>("get_monitors");
-      setMonitors(monitorList);
-      console.log("Loaded monitors:", monitorList);
-    } catch (error) {
-      console.error("Failed to load monitors:", error);
-    }
+  const confirm: Command = async (args) => {
+    const ok = await request(args);
+    if (ok) close();
+    return ok;
   };
-
-  const toggleMonitor = async (monitor: MonitorInfo) => {
-    try {
-      const currentPlugin = monitorPlugins[monitor.id];
-      const isRunning = currentPlugin !== undefined;
-      
-      if (isRunning) {
-        // 停止当前插件的监控
-        await invokeWithLog("stop_monitoring", { monitor, hud: currentPlugin });
-        setMonitorPlugins((prev) => {
-          const next = { ...prev };
-          delete next[monitor.id];
-          return next;
-        });
-      } else {
-        // 启动前检查插件是否 ready
-        const hud = plugins.includes(activeHud) ? activeHud : (plugins[0] ?? "default");
-        const ready = await invokeWithLog<boolean>("is_plugin_ready", { hud });
-        if (!ready) {
-          showToast("Plugin not ready, initializing environment, please try again later");
-          return;
-        }
-        
-        // 如果该显示器已经有其他插件在运行，先停止它们
-        if (currentPlugin && currentPlugin !== hud) {
-          try {
-            await invokeWithLog("stop_monitoring", { monitor, hud: currentPlugin });
-            console.log(`Stopped plugin ${currentPlugin} on monitor ${monitor.id} before starting ${hud}`);
-          } catch (e) {
-            console.error(`Failed to stop plugin ${currentPlugin} on monitor ${monitor.id}:`, e);
-          }
-        }
-        
-        // 启动新插件
-        await invokeWithLog("start_monitoring", { monitor, hud });
-        setMonitorPlugins((prev) => ({
-          ...prev,
-          [monitor.id]: hud
-        }));
-        
-        showToast(`Monitor ${monitor.id + 1} started plugin: ${hud}`);
-      }
-    } catch (e) {
-      console.error('toggleMonitor failed', e);
-      showToast(`Operation failed: ${e instanceof Error ? e.message : 'Unknown error'}`);
-    }
-  };
-
-  // Compute virtual desktop bounds and scaling
-  const bounds = (() => {
-    if (monitors.length === 0) {
-      return { minX: 0, minY: 0, width: 1, height: 1 };
-    }
-    const minX = Math.min(...monitors.map((m: MonitorInfo) => m.x));
-    const minY = Math.min(...monitors.map((m: MonitorInfo) => m.y));
-    const maxX = Math.max(...monitors.map((m: MonitorInfo) => m.x + m.width));
-    const maxY = Math.max(...monitors.map((m: MonitorInfo) => m.y + m.height));
-    return { minX, minY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
-  })();
-
-  const scale = Math.min(
-    viewportSize.width / bounds.width,
-    viewportSize.height / bounds.height
-  );
-  const scaledTotalWidth = bounds.width * scale;
-  const scaledTotalHeight = bounds.height * scale;
-  const offsetX = (viewportSize.width - scaledTotalWidth) / 2;
-  const offsetY = (viewportSize.height - scaledTotalHeight) / 2;
-
-  // 新增：检查滚动状态
-  const checkScrollState = () => {
-    const tabsContainer = pluginTabsRef.current;
-    if (!tabsContainer) return;
-    
-    setCanScrollLeft(tabsContainer.scrollLeft > 0);
-    setCanScrollRight(
-      tabsContainer.scrollLeft < tabsContainer.scrollWidth - tabsContainer.clientWidth
+  if (!data)
+    return (
+      <div className="app">
+        <TitleBar />
+        <p>{error || "Connecting to Screen HUD…"}</p>
+      </div>
     );
-  };
+  const d = data;
+  const { active, scenes } = d.library;
+  const rows = scenes[active].instances;
+  const selectedKey = d.displays.some((m) => m.key === selected) ? selected : null;
+  const visible = rows.filter((c) => !selectedKey || [c.source, c.target].includes(selectedKey));
+  const state = (id: number) => d.states[id] ?? { state: "stopped" };
+  const live = (id: number) => ["running", "starting", "waiting"].includes(state(id).state);
+  const running = rows.filter((c) => live(c.id));
+  const waiting = running.filter((c) => state(c.id).state === "waiting").length;
+  const pending = rows.filter((row) => !live(row.id));
+  const ready = pending.filter((row) => !d.blocked?.[row.id]);
+  function preferences(page = "general") {
+    open({ mode: "preferences", title: zh ? "宿主设置" : "Preferences", args: { page } });
+  }
+  function repair(row: Instance) {
+    if (d.blocked?.[row.id]?.includes("managed Python")) return preferences("runtime");
+    if (d.blocked?.[row.id]?.includes("revoked"))
+      return open({ mode: "center", title: tr("Plugin library") });
 
-  // 新增：滚动到指定方向
-  const scrollTabs = (direction: 'left' | 'right') => {
-    const tabsContainer = pluginTabsRef.current;
-    if (!tabsContainer) return;
-    
-    const scrollAmount = 200; // 每次滚动的像素数
-    const newScrollLeft = direction === 'left' 
-      ? tabsContainer.scrollLeft - scrollAmount
-      : tabsContainer.scrollLeft + scrollAmount;
-    
-    tabsContainer.scrollTo({
-      left: newScrollLeft,
-      behavior: 'smooth'
+    if (d.plugins.some((p) => p.name === row.plugin)) edit(row);
+    else open({ mode: "center", title: tr("Restore plugin"), instance: row });
+  }
+  const withAccess = running.filter(
+    (c) =>
+      state(c.id).pixels ??
+      ["screen", "region"].includes(d.plugins.find((p) => p.name === c.plugin)?.input ?? ""),
+  );
+  const matched = d.plugins.filter((p) =>
+    [p.title, p.name, p.description].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const c = panel?.instance;
+  const plugin = d.plugins.find((p) => p.name === c?.plugin);
+  function edit(instance: Instance) {
+    open({
+      mode: "editor",
+      title: instance.id
+        ? tr("Instance settings")
+        : tr("Add ") + (d.plugins.find((p) => p.name === instance.plugin)?.title || instance.plugin),
+      instance,
     });
-  };
-
-  // 新增：监听滚动事件以更新箭头状态
-  useEffect(() => {
-    const tabsContainer = pluginTabsRef.current;
-    if (!tabsContainer) return;
-    
-    checkScrollState();
-    tabsContainer.addEventListener('scroll', checkScrollState);
-    
-    return () => {
-      tabsContainer.removeEventListener('scroll', checkScrollState);
-    };
-  }, [plugins]);
-
-  // 新增：监听窗口大小变化以更新滚动状态
-  useEffect(() => {
-    const handleResize = () => {
-      setTimeout(checkScrollState, 100); // 延迟检查，确保DOM更新完成
-    };
-    
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
-
+  }
+  function scene(action: string, index?: number) {
+    const args = { op: "scene", action, index, name: sceneName };
+    if (
+      action === "delete" ||
+      ((action === "select" || action === "create") &&
+        rows.some((c) => live(c.id) || state(c.id).state === "paused"))
+    ) {
+      open({
+        mode: "switch",
+        title: action === "delete" ? tr("Delete this scene?") : tr("Switch scenes?"),
+        args,
+      });
+    } else {
+      void confirm(args);
+    }
+    select(null);
+  }
+  function start(instance: Instance) {
+    if (d.blocked?.[instance.id]) return repair(instance);
+    if (d.approved.includes(instance.id)) void request({ op: "start", id: instance.id });
+    else open({ mode: "approve", title: tr("Review access"), instance });
+  }
+  const btn = (icon: string, label: string, click: () => void, disabled = false) => (
+    <button type="button" title={label} aria-label={label} onClick={click} disabled={disabled}>
+      <Icon name={icon} />
+    </button>
+  );
   return (
     <div className="app">
-      <PythonInstallationProgress />
-
-      <main className="app-main">
-        <div className="workspace">
-        {/* 自定义标题栏：左标题 + 中间 Tabs + 右侧窗口按钮 */}
-        <div className="titlebar">
-          <div className="title">
-            <img src={iconSvg} alt="Screen HUD" className="title-icon" />
-            Screen HUD
-          </div>
-          <div className="plugin-tabs-container">
-            {/* 左滚动箭头 */}
-            {canScrollLeft && (
-              <button 
-                className="scroll-arrow scroll-left"
-                onClick={() => scrollTabs('left')}
-                aria-label="Scroll left"
-                title="Scroll left"
-              >
-                ‹
-              </button>
+      <TitleBar />
+      <aside>
+        <h2>
+          {tr("Plugins ")}
+          <small>{d.plugins.length}</small>
+          {d.desktop?.developer !== false &&
+            btn(
+              "folder",
+              tr("Open plugins folder"),
+              () => void invoke("open_plugins").catch((e) => report(String(e))),
             )}
-            
-            {/* 插件标签区域 */}
-            <div className="plugin-tabs" ref={pluginTabsRef}>
-              {plugins.map((name: any) => (
-                <button
-                  key={name}
-                  className={name === activeHud ? 'tab active' : 'tab'}
-                  onClick={() => setActiveHud(name)}
-                  onMouseEnter={(e) => handlePluginHover(name, e)}
-                  onMouseLeave={handlePluginLeave}
-                >{name}</button>
-              ))}
+          {btn("refresh", tr("Rescan plugins"), () => void request({ op: "scan" }))}
+        </h2>
+        <button
+          className="discover"
+          onClick={() => open({ mode: "center", title: tr("Plugin library") })}
+        >
+          <Icon name="discover" />
+          {tr("Discover & install")}
+        </button>
+        <input
+          type="search"
+          aria-label={tr("Find plugin")}
+          placeholder={tr("Find a plugin")}
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        {!!d.issues?.length && (
+          <button
+            className="issue"
+            onClick={() => open({ mode: "issues", title: tr("Plugin scan issues") })}
+          >
+            <Icon name="info" />
+            {d.issues.length}
+            {tr(" skipped · See details")}
+          </button>
+        )}
+        {scanNote && (
+          <div className="scan-note" role="status">
+            {scanNote}
+          </div>
+        )}
+        <nav aria-label={tr("Plugins")}>
+          {[true, false].map((managed) => {
+            const entries = matched.filter((p) => !!p.digest === managed);
+            return entries.length ? (
+              <div key={String(managed)}>
+                <div className="group-label">
+                  {managed ? (zh ? "已安装" : "Installed") : zh ? "本地目录" : "Local folders"} ·{" "}
+                  {entries.length}
+                </div>
+                {entries.map((p) => (
+                  <button
+                    key={p.name}
+                    title={p.description}
+                    aria-label={p.title || p.name}
+                    onClick={() => edit(defaultInstance(d, p, selectedKey))}
+                  >
+                    <Icon name={p.runtime === "html" ? "html" : p.name} />
+                    <span>
+                      {p.title || p.name}
+                      <small>
+                        {p.runtime === "html"
+                          ? tr("HTML · No capture")
+                          : p.api === 0
+                            ? tr("Legacy · Full display")
+                            : (
+                                {
+                                  none: tr("No capture"),
+                                  screen: tr("Full display"),
+                                  geometry: tr("Display size"),
+                                  region: tr("Region"),
+                                } as Record<string, string>
+                              )[p.input] +
+                              " · " +
+                              (p.trigger === "live"
+                                ? tr("Continuous")
+                                : p.trigger === "manual"
+                                  ? tr("Manual")
+                                  : tr("Timer"))}
+                      </small>
+                    </span>
+                    <Icon name="plus" />
+                  </button>
+                ))}
+              </div>
+            ) : null;
+          })}
+          {!!d.plugins.length && !matched.length && (
+            <div className="no-match">
+              <p>{tr("No matching plugins.")}</p>
+              <button onClick={() => search("")}>{tr("Clear search")}</button>
             </div>
-            
-            {/* 右滚动箭头 */}
-            {canScrollRight && (
-              <button 
-                className="scroll-arrow scroll-right"
-                onClick={() => scrollTabs('right')}
-                aria-label="Scroll right"
-                title="Scroll right"
-              >
-                ›
-              </button>
-            )}
-          </div>
-          <div className="window-controls">
-            <button className="win-btn minimize" onClick={handleMinimize} aria-label="Minimize">–</button>
-            <button className="win-btn maximize" onClick={handleMaximize} aria-label={isMaximized ? "Restore" : "Maximize"}>
-              {isMaximized ? '❐' : '□'}
+          )}
+          {!d.plugins.length && (
+            <p>
+              {d.desktop?.developer === false
+                ? zh
+                  ? "从插件库安装图层，或在设置中开启开发目录。"
+                  : "Install a layer from the library or enable development folders in Settings."
+                : tr("No plugins found. Check your plugins folder and rescan.")}
+            </p>
+          )}
+        </nav>
+        <div className="side-tools">
+          <button
+            className="details"
+            onClick={() => open({ mode: "preferences", title: zh ? "宿主设置" : "Preferences" })}
+          >
+            <Icon name="settings" />
+            {zh ? "设置" : "Settings"}
+          </button>
+          <button
+            className="details"
+            onClick={() => open({ mode: "bridge", title: tr("Local MCP access") })}
+          >
+            <i className={d.bridge ? "ready" : "off"} />
+            MCP
+          </button>
+        </div>
+      </aside>
+      <main>
+        <div className="toolbar">
+          <select
+            aria-label={tr("Scene")}
+            value={active}
+            onChange={(e) => scene("select", Number(e.target.value))}
+          >
+            {scenes.map((s, i) => (
+              <option key={i} value={i}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          {btn("more", tr("Manage scenes"), () => {
+            nameScene("");
+            open({ mode: "scene", title: tr("Manage scenes") });
+          })}
+          {btn(
+            d.hiddenAll ? "hide" : "show",
+            d.hiddenAll
+              ? zh
+                ? "显示全部图层"
+                : "Show all layers"
+              : zh
+                ? "隐藏全部图层，输入继续"
+                : "Hide all layers · input continues",
+            () => void request({ op: "toggle_layers" }),
+          )}
+          <div className="actions">
+            <button
+              className="primary"
+              disabled={!rows.length || running.length === rows.length}
+              onClick={() => open({ mode: "approve", title: tr("Start scene") })}
+            >
+              <Icon name="play" />
+              {tr("Start scene")}
             </button>
-            <button className="win-btn close" onClick={handleClose} aria-label="Close">×</button>
+            <button
+              disabled={
+                stopping ||
+                (!writing &&
+                  !running.length &&
+                  !d.approved.length &&
+                  !rows.some((c) => state(c.id).state === "paused") &&
+                  !d.bridge)
+              }
+              title={zh ? "停止所有实例并关闭 MCP" : "Stop all instances and close MCP"}
+              onClick={() => void request({ op: "stop_all" })}
+            >
+              <Icon name="stop" />
+              {stopping ? (zh ? "正在停止…" : "Stopping…") : tr("Stop all")}
+            </button>
           </div>
         </div>
-        
-        <section className="monitor-section">
-          <div className="display-viewport" ref={viewportRef}>
-          <div className="display-canvas" style={{ width: `${viewportSize.width}px`, height: `${viewportSize.height}px` }}>
-            {monitors.map((m: MonitorInfo) => {
-              const left = offsetX + (m.x - bounds.minX) * scale;
-              const top = offsetY + (m.y - bounds.minY) * scale;
-              const width = m.width * scale;
-              const height = m.height * scale;
-              const isRunning = monitorPlugins[m.id] !== undefined;
-              return (
-                <div
-                  key={m.id}
-                  className={`display-monitor ${isRunning ? 'selected' : ''}`}
-                  style={{ left, top, width, height }}
-                  onClick={() => toggleMonitor(m)}
-                  title={`Position(${m.x}, ${m.y}) Size ${m.width}×${m.height} Scale ${m.scale_factor}${isRunning ? `\nRunning plugin: ${monitorPlugins[m.id]}` : ''}`}
-                >
-                  <div className="display-label">{m.id + 1}</div>
-                  {isRunning && (
-                    <div className="plugin-label">{monitorPlugins[m.id]}</div>
+        <section>
+          <div className="map-label">
+            <Icon name="monitor" />
+            {tr("Displays · ")}
+            {d.displays.length}
+          </div>
+          <DisplayMap data={d} instances={rows} selected={selectedKey} select={select} />
+          <div className="map-info">
+            {selectedKey ? (
+              <button onClick={() => select(null)}>{tr("Clear filter ×")}</button>
+            ) : (
+              tr("Select a display to filter")
+            )}
+          </div>
+        </section>
+        <h2>
+          {tr("Instances ")}
+          <small>{visible.length}</small>
+          <button
+            className="link"
+            onClick={() => open({ mode: "diagnostics", title: tr("Activity & diagnostics") })}
+          >
+            {tr("Activity · ")}
+            {d.events.length}
+          </button>
+        </h2>
+        <div className="instances">
+          {conflict && (
+            <button className="notice warn" onClick={() => preferences()}>
+              {zh ? "快捷键被占用，点此更换" : "Shortcut unavailable · change binding"}
+            </button>
+          )}
+          {(release?.available || syncError) && (
+            <button className="notice" onClick={() => preferences("updates")}>
+              {release?.available
+                ? (zh ? "发现新版本 " : "Update available ") + release.available
+                : syncError}
+            </button>
+          )}
+          {d.policyInvalid && (
+            <div className="notice warn" role="status">
+              {zh
+                ? "本地索引校验失败，已暂停安装包。请在插件库的 GitHub 页重新连接官方仓库。"
+                : "Package access paused. Reconnect to the official registry in the GitHub tab to repair the local index."}
+            </div>
+          )}
+          {d.recovery && (
+            <div className="notice warn" role="status">
+              {d.recovery}
+            </div>
+          )}
+          {!visible.length && (
+            <div className="empty">
+              {rows.length ? (
+                <>
+                  {tr("No instances on this display.")}
+                  <button className="link" onClick={() => select(null)}>
+                    {tr("Show all displays")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <strong>{tr("Set up your first layer")}</strong>
+                  <p>{tr("Choose a plugin, preview its settings, then start it on a display.")}</p>
+                  <button
+                    className="primary"
+                    onClick={() => open({ mode: "center", title: tr("Plugin library") })}
+                  >
+                    {tr("Browse plugins")}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          {[...visible].reverse().map((row) => {
+            const { id } = row,
+              s = state(id),
+              on = live(id),
+              blocked = !on && d.blocked?.[id],
+              problem = blocked || s.error,
+              missing = !d.plugins.some((p) => p.name === row.plugin),
+              idx = rows.indexOf(row);
+            return (
+              <div className="row" key={id}>
+                {row.target && on ? (
+                  <button
+                    className="position-handle"
+                    title={zh ? "移动图层" : "Position layer"}
+                    aria-label={(zh ? "移动图层 " : "Position ") + row.name}
+                    onClick={() =>
+                      open({ mode: "layout", title: zh ? "移动图层" : "Position layer", instance: row })
+                    }
+                  >
+                    <Icon name="cursor" />
+                  </button>
+                ) : (
+                  <Icon name={row.plugin} />
+                )}
+                <div className="identity">
+                  <strong title={row.name}>{row.name}</strong>
+                  <span title={problem || route(d, row)} className={problem ? "warn" : ""}>
+                    {problem || route(d, row)}
+                  </span>
+                </div>
+                <span className={"status " + s.state}>
+                  {s.hidden ? tr("hidden · ") : ""}
+                  {blocked
+                    ? tr("Needs attention")
+                    : s.state === "running" && row.trigger === "manual"
+                      ? s.busy
+                        ? tr("Working")
+                        : tr("Ready")
+                      : s.state === "waiting"
+                        ? zh
+                          ? "等待前台"
+                          : "Waiting"
+                        : tr(s.state)}
+                </span>
+                <div className="tools">
+                  {blocked ? (
+                    <button className="run" onClick={() => repair(row)}>
+                      {missing
+                        ? tr("Restore")
+                        : String(blocked).includes("managed Python")
+                          ? zh
+                            ? "准备环境"
+                            : "Runtime"
+                          : String(blocked).includes("revoked")
+                            ? zh
+                              ? "插件库"
+                              : "Library"
+                            : tr("Fix settings")}
+                    </button>
+                  ) : (
+                    <>
+                      {row.trigger === "manual" && (
+                        <button
+                          className="run"
+                          disabled={s.state !== "running" || s.busy}
+                          onClick={() => void request({ op: "trigger", id })}
+                        >
+                          {s.busy ? tr("Running…") : tr("Run once")}
+                        </button>
+                      )}
+                      {row.target &&
+                        btn(
+                          s.hidden ? "hide" : "show",
+                          s.hidden ? tr("Show layer") : tr("Hide layer · input continues"),
+                          () => void request({ op: "visibility", id, hidden: !s.hidden }),
+                          !on || s.state === "waiting",
+                        )}
+                      {on
+                        ? btn("pause", tr("Pause ") + row.name, () => void request({ op: "pause", id }))
+                        : btn("play", tr("Start ") + row.name, () => start(row))}
+                      {btn(
+                        "stop",
+                        tr("Stop ") + row.name,
+                        () => void request({ op: "stop", id }),
+                        !on && s.state !== "paused" && !d.approved.includes(id),
+                      )}
+                      {btn(
+                        "settings",
+                        tr("Settings for ") + row.name,
+                        () => edit(row),
+                        !d.plugins.some((p) => p.name === row.plugin),
+                      )}
+                    </>
+                  )}
+                  {btn("more", tr("Manage ") + row.name, () =>
+                    open({ mode: "manage", title: row.name, instance: row, args: { idx } }),
                   )}
                 </div>
-              );
-            })}
-
-            {/* 显示第一个运行中的显示器画面 */}
-            {(() => {
-              const firstId = Array.from(runningSet)[0];
-              const sel = monitors.find((mm: MonitorInfo) => mm.id === firstId);
-              if (!sel) return null as any;
-              const left = offsetX + (sel.x - bounds.minX) * scale;
-              const top = offsetY + (sel.y - bounds.minY) * scale;
-              const width = sel.width * scale;
-              const height = sel.height * scale;
-              return (
-                <canvas
-                  ref={imageCanvasRef}
-                  style={{ position: 'absolute', left, top, width, height, pointerEvents: 'none' }}
-                />
-              );
-            })()}
-
-            {/* 覆盖层基于第一个运行中的显示器 */}
-            {(() => {
-              const firstId = Array.from(runningSet)[0];
-              const sel = monitors.find((mm: MonitorInfo) => mm.id === firstId);
-              if (!sel) return null as any;
-              return faceAngles.map((it: FaceAngleItem, idx: number) => {
-              const cx = offsetX + (sel.x - bounds.minX + it.x + it.width / 2) * scale;
-              const cy = offsetY + (sel.y - bounds.minY + it.y + it.height / 2) * scale;
-              const width = it.width * scale;
-              const height = it.height * scale;
-              const angle = it.angle; // degrees, CCW
-              // 以中心为旋转基点：translate(center) -> rotate(angle) -> translate(-w/2,-h/2)
-              const transform = `translate(${cx}px, ${cy}px) rotate(${angle}deg) translate(${-width/2}px, ${-height/2}px)`;
-              return (
-                <div
-                  key={`face-rot-${idx}`}
-                  style={{
-                    position: 'absolute',
-                    left: 0,
-                    top: 0,
-                    width,
-                    height,
-                    border: '2px solid #4caf50',
-                    boxSizing: 'border-box',
-                    pointerEvents: 'none',
-                    transform,
-                    transformOrigin: 'top left',
-                  }}
-                  title={`face ${idx+1}: (${it.x}, ${it.y}, ${it.width}x${it.height}), angle=${angle.toFixed(1)}°`}
-                />
-              );
-            });})()}
-            {/* 兼容：当没有 angle 事件（例如无目标库）时，仍显示无旋转矩形 */}
-            {(() => {
-              const firstId = Array.from(runningSet)[0];
-              const sel = monitors.find((mm: MonitorInfo) => mm.id === firstId);
-              if (!sel) return null as any;
-              if (faceAngles.length > 0) return null as any;
-              return faceRects.map((r: Rect, idx: number) => {
-              const left = offsetX + (sel.x - bounds.minX + r.x) * scale;
-              const top = offsetY + (sel.y - bounds.minY + r.y) * scale;
-              const width = r.width * scale;
-              const height = r.height * scale;
-              return (
-                <div
-                  key={`face-${idx}`}
-                  style={{
-                    position: 'absolute',
-                    left,
-                    top,
-                    width,
-                    height,
-                    border: '2px solid #ff5252',
-                    boxSizing: 'border-box',
-                    pointerEvents: 'none',
-                  }}
-                  title={`face ${idx+1}: (${r.x}, ${r.y}, ${r.width}x${r.height})`}
-                />
-              );
-            });})()}
-          </div>
-        </div>
-        </section>
+              </div>
+            );
+          })}
         </div>
       </main>
-
-      {toast && (<div className="toast">{toast}</div>)}
-      
-      {/* 插件信息悬停提示 */}
-      {hoveredPlugin && pluginInfo && (
-        <div 
-          className="plugin-tooltip"
-          style={{
-            position: 'fixed',
-            left: tooltipPosition.x,
-            top: tooltipPosition.y,
-            transform: 'translateX(-50%)',
-            zIndex: 1000,
-            pointerEvents: 'auto'
-          }}
-          onMouseEnter={handleTooltipEnter}
-          onMouseLeave={handleTooltipLeave}
-        >
-          <div className="tooltip-content">
-            <PluginInfoDisplay data={pluginInfo} />
-          </div>
+      <footer>
+        <i className={running.length > waiting ? "ready" : "off"} />
+        {d.hiddenAll && <b className="warn">{zh ? "图层已隐藏" : "Layers hidden"}</b>}
+        {running.length - waiting}
+        {tr(" active")}
+        {waiting > 0 && (
+          <span>
+            {waiting}
+            {zh ? " 等待前台" : " waiting"}
+          </span>
+        )}
+        <span>
+          {withAccess.length ? withAccess.length + tr(" with pixel access") : tr("No screen input")}
+        </span>
+        <button onClick={() => open({ mode: "diagnostics", title: tr("Activity & diagnostics") })}>
+          {d.events[d.events.length - 1]?.message ?? (zh ? "诊断" : "Diagnostics")}
+        </button>
+      </footer>
+      {panel && (
+        <Modal key={panel.mode} title={panel.title} close={close}>
+          {panel.mode === "preferences" && (
+            <Preferences
+              data={d}
+              send={request}
+              bindings={bindings}
+              setBindings={setBindings}
+              release={release}
+              setRelease={setRelease}
+              initial={panel.args?.page as string | undefined}
+              refresh={() => {
+                open({ ...panel, title: zh ? "宿主设置" : "Preferences" });
+              }}
+            />
+          )}
+          {panel.mode === "center" && (
+            <PluginCenter
+              data={d}
+              restore={c?.plugin}
+              send={request}
+              add={(p) => {
+                report("");
+                search("");
+                edit(c?.plugin === p.name ? c : defaultInstance(d, p, selectedKey));
+              }}
+            />
+          )}
+          {panel.mode === "issues" && (
+            <>
+              <p>
+                {tr("Fix the files below and rescan. Running instances keep using their loaded code.")}
+              </p>
+              {d.issues?.map((i, index) => (
+                <div className="permissions" key={index}>
+                  <strong>{i.name}</strong>
+                  {i.message}
+                  {i.repair && (
+                    <button
+                      className="warn"
+                      onClick={() => void request({ op: "quarantine", plugin: i.repair })}
+                    >
+                      {zh ? "备份损坏记录并允许重新安装" : "Back up bad record and allow reinstall"}
+                    </button>
+                  )}
+                </div>
+              ))}
+              <div className="actions">
+                {d.desktop?.developer !== false && (
+                  <button onClick={() => void invoke("open_plugins").catch((e) => report(String(e)))}>
+                    {tr("Open plugins folder")}
+                  </button>
+                )}
+                <button className="primary" onClick={() => void confirm({ op: "scan" })}>
+                  {tr("Rescan plugins")}
+                </button>
+              </div>
+            </>
+          )}
+          {panel.mode === "editor" && c && !plugin && (
+            <p className="warn">
+              {zh ? "插件已变更，请重新打开。" : "Plugin changed. Reopen the editor."}
+            </p>
+          )}
+          {panel.mode === "editor" && c && plugin && (
+            <Editor data={d} initial={c} error={error} p={plugin} send={request} close={close} />
+          )}
+          {panel.mode === "layout" && c && <Layout initial={c} send={request} close={close} />}
+          {panel.mode === "manage" && c && (
+            <>
+              <Permissions data={d} c={c} />
+              {!plugin && (
+                <button className="primary" onClick={() => repair(c)}>
+                  {tr("Find or import plugin")}
+                </button>
+              )}
+              {state(c.id).error && <p className="warn">{state(c.id).error}</p>}
+              {plugin && !plugin.digest && plugin.runtime !== "html" && state(c.id).error && (
+                <p>
+                  {tr(
+                    "Check the plugin locally and replay it with synthetic input to see the full traceback.",
+                  )}
+                  <code className="cli">
+                    python sdk/hud.py check "plugins/{plugin.name}"<br />
+                    python sdk/hud.py replay "plugins/{plugin.name}"
+                  </code>
+                </p>
+              )}
+              <div className="menu">
+                <button disabled={!plugin} onClick={() => edit(c)}>
+                  {tr("Settings")}
+                </button>
+                <button
+                  disabled={!plugin}
+                  onClick={() =>
+                    edit({
+                      ...c,
+                      id: 0,
+                      name: availableName(d, c.name.slice(0, 48) + (zh ? " 副本" : " copy")),
+                      ...(plugin?.runtime !== "html" && plugin?.input === "none" && c.target
+                        ? nextAnchor(d, c.target)
+                        : {}),
+                    })
+                  }
+                >
+                  {tr("Duplicate")}
+                </button>
+                {c.target && (
+                  <button
+                    onClick={() => open({ mode: "layout", title: tr("Position layer"), instance: c })}
+                  >
+                    {tr("Position layer")}
+                  </button>
+                )}
+                {[1, -1].map((dir) => {
+                  const index = Number(panel.args?.idx) + dir;
+                  return (
+                    <button
+                      key={dir}
+                      disabled={index < 0 || index >= rows.length}
+                      onClick={() => void confirm({ op: "move", id: c.id, index })}
+                    >
+                      {dir > 0 ? tr("Move up") : tr("Move down")}
+                    </button>
+                  );
+                })}
+                <button
+                  className="warn"
+                  onClick={() =>
+                    open({ mode: "remove", title: tr("Remove ") + c.name + "?", instance: c })
+                  }
+                >
+                  {tr("Remove")}
+                </button>
+              </div>
+            </>
+          )}
+          {panel.mode === "remove" && c && (
+            <>
+              <p>{tr("Stop this instance and delete its settings from the scene.")}</p>
+              <button className="primary" onClick={() => void confirm({ op: "remove", id: c.id })}>
+                {tr("Remove instance")}
+              </button>
+            </>
+          )}
+          {panel.mode === "approve" && (
+            <>
+              {!c && ready.length !== pending.length && (
+                <div className="notice">
+                  <strong>
+                    {pending.length - ready.length}
+                    {tr(" skipped · needs attention")}
+                  </strong>
+                  {pending
+                    .filter((row) => d.blocked?.[row.id])
+                    .map((row) => (
+                      <button className="link" key={row.id} onClick={() => repair(row)}>
+                        {row.name} · {d.blocked?.[row.id]}
+                      </button>
+                    ))}
+                </div>
+              )}
+              {(c ? [c] : ready).map((row) => (
+                <Permissions key={row.id} c={row} data={d} />
+              ))}
+              {(c || ready.length > 0) && (
+                <>
+                  <p className="warn">
+                    {tr(
+                      "Only run trusted plugins. HTML pages run scripts. Python plugins can access files and the network.",
+                    )}
+                  </p>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      void confirm(
+                        c
+                          ? { op: "start", id: c.id, approve: true }
+                          : { op: "start_all", approve: true, ids: ready.map((row) => row.id) },
+                      )
+                    }
+                  >
+                    {c || pending.length === ready.length
+                      ? tr("Allow & start")
+                      : tr("Start ") + ready.length + (zh ? " 个就绪实例" : " ready")}
+                  </button>
+                </>
+              )}
+            </>
+          )}
+          {panel.mode === "scene" && (
+            <>
+              <label>
+                {tr("Scene name")}
+                <input
+                  value={sceneName}
+                  maxLength={48}
+                  placeholder={scenes[active].name}
+                  onChange={(e) => nameScene(e.target.value)}
+                />
+              </label>
+              <div className="actions">
+                <button disabled={scenes.length < 2} onClick={() => scene("delete")}>
+                  {tr("Delete current")}
+                </button>
+                <button disabled={!sceneName} onClick={() => scene("rename")}>
+                  {tr("Rename")}
+                </button>
+                <button className="primary" disabled={!sceneName} onClick={() => scene("create")}>
+                  {tr("Create scene")}
+                </button>
+              </div>
+            </>
+          )}
+          {panel.mode === "switch" && (
+            <>
+              <p>
+                {tr("Running instances will stop.")}{" "}
+                {panel.args?.action === "delete"
+                  ? tr("All saved settings in this scene will be removed.")
+                  : tr("Your settings stay saved.")}
+              </p>
+              <button className="primary" onClick={() => void confirm(panel.args!)}>
+                {tr("Continue")}
+              </button>
+            </>
+          )}
+          {panel.mode === "bridge" && (
+            <>
+              <p>
+                {tr(
+                  "Local programs running as your user can view display layout, instance status and event text, control approved instances and display temporary notes. Access ends when the app closes.",
+                )}
+              </p>
+              <button
+                className="primary"
+                onClick={() => void confirm({ op: "bridge", enabled: !d.bridge })}
+              >
+                {d.bridge ? tr("Disable access") : tr("Enable local MCP")}
+              </button>
+            </>
+          )}
+          {panel.mode === "diagnostics" && (
+            <>
+              <button className="primary" onClick={() => exportDiagnostics(d)}>
+                {zh ? "导出匿名诊断" : "Export diagnostics"}
+              </button>
+              <p>
+                {zh
+                  ? "仅导出显示器尺寸、运行状态及性能计数，不含画面、名称、事件内容或设置。"
+                  : "Includes dimensions and counters only. Excludes pixels, names, messages and settings."}
+              </p>
+              {d.displays.map((m) => (
+                <p key={m.key}>
+                  {tr("Display ")}
+                  {m.id + 1} · {d.counts[m.key] ?? 0}
+                  {tr(" captures")}
+                  {d.telemetry?.[m.key] && (
+                    <small className="capture-stats">
+                      {d.telemetry[m.key].backend} · {d.telemetry[m.key].width} ×{" "}
+                      {d.telemetry[m.key].height} · {zh ? "读取" : "read"} {d.telemetry[m.key].read} ms ·{" "}
+                      {zh ? "裁剪" : "crop"} {d.telemetry[m.key].crop} ms · p95 {d.telemetry[m.key].p95}{" "}
+                      ms
+                    </small>
+                  )}
+                </p>
+              ))}
+              {rows.map((row) => {
+                const s = state(row.id);
+                return (
+                  <div className="permissions" key={row.id}>
+                    <strong>
+                      {row.name} · {tr(s.state)}
+                    </strong>
+                    <div>
+                      {s.delivered ?? 0}
+                      {tr(" inputs · ")}
+                      {s.bytes ?? 0}
+                      {tr(" bytes · ")}
+                      {s.latency ?? 0}
+                      {tr(" ms worker ·")} {s.endToEnd ?? 0}
+                      {zh ? " ms 至处理完成 · " : " ms request to result · "}
+                      {s.skipped ?? 0}
+                      {tr(" skipped · ")}
+                      {s.stale ?? 0}
+                      {tr(" expired")}
+                    </div>
+                    {s.pageState && (
+                      <div className={s.pageState === "frame" ? "" : "warn"}>
+                        {s.pageState === "frame"
+                          ? zh
+                            ? "页面已响应首帧，仍可能被其他窗口遮挡"
+                            : "First frame acknowledged · may still be obscured"
+                          : s.pageState === "error"
+                            ? zh
+                              ? "页面脚本出错，请停止后重新启动"
+                              : "Page error · stop and restart the layer"
+                            : zh
+                              ? "尚未收到页面回执，请检查是否被遮挡"
+                              : "No page response · check for occlusion"}
+                      </div>
+                    )}
+                    {s.last != null && (
+                      <div>
+                        {tr("Last success ")}
+                        {Math.floor((d.now - s.last) / 1000)}
+                        {tr("s ago")}
+                      </div>
+                    )}
+                    {s.error}
+                  </div>
+                );
+              })}
+              <h2>
+                {tr("Events · ")}
+                {d.dropped}
+                {tr(" evicted")}
+              </h2>
+              {[...d.events].reverse().map((e, i) => (
+                <p key={i}>
+                  {rows.find((row) => row.id === e.id)?.name ?? "#" + e.id} · {e.message}
+                </p>
+              ))}
+              {!d.events.length && "No events yet."}
+            </>
+          )}
+          {error && panel.mode !== "editor" && (
+            <p className="warn" role="status">
+              {error}
+            </p>
+          )}
+        </Modal>
+      )}
+      {error && !panel && (
+        <div role="alert" onClick={() => report("")}>
+          {error}
         </div>
       )}
     </div>
   );
 }
-
 export default App;

@@ -9,21 +9,25 @@ pub fn create_app_builder() -> tauri::Builder<tauri::Wry> {
             MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_positioner::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            let _ = app
-                .get_webview_window("main")
-                .expect("no main window")
-                .set_focus();
+            crate::app::tray::restore(app);
         }))
         .invoke_handler(tauri::generate_handler![
-            command::get_monitors,
-            command::list_plugins,
-            command::is_plugin_ready,
-            command::start_monitoring,
-            command::stop_monitoring,
-            command::get_plugin_info,
+            command::host,
+            crate::api::updates::updates,
+            super::shortcuts::shortcuts,
+            crate::plugin::registry::registry,
+            crate::plugin::runtime::runtime,
+            command::overlay_ready,
+            command::page_status,
+            crate::api::picker::pick_region,
+            crate::api::picker::preview_anchor,
+            crate::api::picker::picker_ready,
+            crate::api::picker::finish_selection,
+            command::open_plugins,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { .. } = event {

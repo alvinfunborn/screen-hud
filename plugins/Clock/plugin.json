@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "version": "1.0.0",
+  "description": "Local clock · no screen capture",
+  "input": "none",
+  "output": "layer",
+  "trigger": "timer",
+  "interval": 1000,
+  "network": [],
+  "files": [],
+  "dependencies": [],
+  "options": {
+    "format": [
+      "24h",
+      "12h"
+    ]
+  }
+}

@@ -4,7 +4,6 @@ mod system;
 pub use monitoring::*;
 pub use system::*;
 
-use log::info;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -28,14 +27,15 @@ pub fn get_config_path() -> Option<String> {
 
 pub fn load_config() -> Config {
     if let Some(path) = get_config_path() {
-        let config_str = fs::read_to_string(&path)
-            .expect(format!("[load_config] Failed to read config file: {}", path).as_str());
-        let config: Config = toml::from_str(&config_str)
-            .expect(format!("[load_config] Failed to parse config file: {}", path).as_str());
-        info!("[load_config] load config from{} : {:?}", path, config);
-        return config;
+        match fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| toml::from_str(&s).ok())
+        {
+            Some(config) => return config,
+            None => log::warn!("Cannot read configuration at {path}. Using defaults."),
+        }
     }
-    panic!("please check the config file: config.toml exists");
+    Config::default()
 }
 
 // 全局配置实例
