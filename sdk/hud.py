@@ -115,13 +115,28 @@ def read_manifest(manifest):
     required = {"api", "version", "description", "input", "output", "trigger", "interval",
                 "network", "files", "dependencies"}
     missing = required - set(spec)
-    unknown = set(spec) - required - {"options", "runtime", "id", "title", "settings"}
+    unknown = set(spec) - required - {"options", "runtime", "id", "title", "settings", "resources"}
     if missing:
         raise ValueError("Missing: " + ", ".join(sorted(missing)))
     if unknown:
         raise ValueError("Unknown fields: " + ", ".join(sorted(unknown)))
-    if type(spec["api"]) is not int or spec["api"] != 1:
-        raise ValueError("Expected api 1")
+    if type(spec["api"]) is not int or spec["api"] not in (1, 2):
+        raise ValueError("Expected api 1 or 2")
+    resources = spec.get("resources", {})
+    if not isinstance(resources, dict) or len(resources) > 4 or (resources and spec["api"] == 1):
+        raise ValueError("Expected up to four API 2 resources")
+    if spec["api"] == 2 and (spec.get("runtime") == "html" or spec["files"] not in ([], ["reference-images"])):
+        raise ValueError("Invalid API 2 resources")
+    for key, item in resources.items():
+        if (not re.fullmatch("[a-z][a-z0-9_]{0,31}", key) or not isinstance(item, dict)
+                or set(item) != {"path", "sha256", "source", "bytes"}
+                or item["source"] not in ("github","github-lfs")
+                or type(item["bytes"]) is not int or not 1 <= item["bytes"] <= 24 * 1024 * 1024
+                or not isinstance(item["path"], str) or not isinstance(item["sha256"], str)
+                or len(item["path"]) > 300
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}/[A-Za-z0-9_-]{1,80}/[a-f0-9]{40}/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,12}", item["path"])
+                or not re.fullmatch("[0-9a-f]{64}", item["sha256"])):
+            raise ValueError("Invalid pinned resource")
     runtime = spec.get("runtime", "python")
     if runtime not in ("python", "html", "python-html"):
         raise ValueError("Unknown runtime")
@@ -226,7 +241,7 @@ def check_id(value):
 
 def pack(path, spec, output):
     if not spec["api"] or "id" not in spec:
-        raise ValueError("Packaging requires API 1 and a stable id in plugin.json")
+        raise ValueError("Packaging requires an SDK manifest and a stable id in plugin.json")
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", spec["version"]):
         raise ValueError("Use a release version such as 1.0.0")
     deps = spec["dependencies"]
@@ -265,12 +280,12 @@ def release_kit(path, spec, output, repository):
     if not repository or not re.fullmatch(part + "/" + part, repository):
         raise ValueError("Pass --repository owner/name")
     if not spec.get("api") or not spec.get("id"):
-        raise ValueError('Release requires API 1 and a stable "id" in plugin.json, e.g. studio.example.timer')
+        raise ValueError('Release requires an SDK manifest and a stable "id" in plugin.json, e.g. studio.example.timer')
     title = spec.get("title", spec["id"])
     if not title.strip() or len(title) > 60:
         raise ValueError("Registry title must be 1–60 characters")
     asset, digest = pack(path, spec, output)
-    entry = dict(id=spec["id"], title=title, version=spec["version"], api=1,
+    entry = dict(id=spec["id"], title=title, version=spec["version"], api=spec["api"],
                  runtime=spec.get("runtime", "python"), repository=repository, sha256=digest)
     dest = asset.with_suffix(".entry.json")
     data = (json.dumps(entry, ensure_ascii=False, indent=2) + "\n").encode()
@@ -338,6 +353,13 @@ async def exchange(proc, spec, args):
             raise ValueError(f"Invalid --set {option}. Available settings: {', '.join(settings)}")
         settings[name] = value
     header = dict(legacy=not spec["api"], interval=spec["interval"], settings=settings)
+    if spec["api"] == 2:
+        header["resources"] = {}
+        for key, resource in spec.get("resources", {}).items():
+            dest = args.path.resolve() / "resources" / (resource["sha256"] + Path(resource["path"]).suffix)
+            if not dest.is_file() or dest.stat().st_size != resource["bytes"] or hashlib.sha256(dest.read_bytes()).hexdigest() != resource["sha256"]:
+                raise ValueError(f"Missing or changed resource: {dest}")
+            header["resources"][key] = str(dest)
     if "ready" not in await request(header):
         raise ValueError("Missing worker handshake")
     durations = []
@@ -398,9 +420,35 @@ async def replay(path, spec, args):
         proc.stdin.close()
 
 
+def fetch_resources(path, spec):
+    """Explicit developer command. Checking or packaging never accesses the network."""
+    from urllib.request import HTTPRedirectHandler, build_opener
+    import tempfile
+
+    class Direct(HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    for key, item in spec.get("resources", {}).items():
+        dest = path / "resources" / (item["sha256"] + Path(item["path"]).suffix)
+        if dest.is_file() and dest.stat().st_size == item["bytes"] and hashlib.sha256(dest.read_bytes()).hexdigest() == item["sha256"]:
+            continue
+        base = "https://media.githubusercontent.com/media/" if item["source"] == "github-lfs" else "https://raw.githubusercontent.com/"
+        print(f"{key} · {item['bytes']} bytes · {base}{item['path']}")
+        with build_opener(Direct).open(base + item["path"], timeout=90) as response:
+            data = response.read(item["bytes"] + 1)
+        if len(data) != item["bytes"] or hashlib.sha256(data).hexdigest() != item["sha256"]:
+            raise ValueError(f"Resource checksum or size mismatch: {key}")
+        dest.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+            staged = Path(temp) / "download"
+            staged.write_bytes(data)
+            staged.replace(dest)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["new", "check", "replay", "pack", "env", "release"])
+    parser.add_argument("command", choices=["new", "check", "replay", "pack", "env", "release", "resources"])
     parser.add_argument("--repository", help="Release repository as owner/name")
     parser.add_argument("--profile", action="store_true", help="Write worker latency percentiles to stderr")
     parser.add_argument("path", type=Path)
@@ -430,6 +478,8 @@ def main():
             check_id(args.id)
         create(args.path, args.runtime or "python", args.id)
     spec = check(args.path)
+    if args.command == "resources":
+        return fetch_resources(args.path, spec)
     if args.command == "release":
         return release_kit(args.path, spec, args.out, args.repository)
     if args.command == "pack":

@@ -678,8 +678,9 @@ function App() {
                   <code className="cli">
                     {[
                       "check",
+                      ...(plugin.resources ? ["resources"] : []),
                       ...(plugin.runtime === "html" ? [] : ["replay"]),
-                      ...(plugin.api === 1 && plugin.id ? ["pack"] : []),
+                      ...(plugin.api >= 1 && plugin.id ? ["pack"] : []),
                     ].map((op) => (
                       <span key={op}>
                         python sdk/hud.py {op} &apos;
@@ -689,7 +690,7 @@ function App() {
                       </span>
                     ))}
                   </code>
-                  {plugin.api === 1 && !plugin.id && (
+                  {plugin.api >= 1 && !plugin.id && (
                     <p>
                       {zh
                         ? "发布前，请先在 plugin.json 里填写固定的 id。"
@@ -699,7 +700,7 @@ function App() {
                 </details>
               )}
               {d.desktop?.developer &&
-                plugin?.api === 1 &&
+                plugin && plugin.api >= 1 &&
                 !plugin.digest &&
                 state(c.id).state === "running" &&
                 !d.following && (

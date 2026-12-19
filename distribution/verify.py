@@ -39,7 +39,7 @@ def read_index(path):
         require(re.fullmatch(r"[\w-][\w.-]{0,99}/[\w-][\w.-]{0,99}", row["repository"], re.ASCII),
                 "Invalid repository")
         require(row["title"].strip() and len(row["title"]) <= 60, "Invalid title")
-        require(type(row["api"]) is int and row["api"] == 1 and
+        require(type(row["api"]) is int and row["api"] in (1, 2) and
                 row["runtime"] in ("python", "python-html", "html"), "Unsupported API or runtime")
         require(re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", row["version"]) and
                 all(int(part) < 2**64 for part in row["version"].split(".")), "Invalid version")
@@ -62,6 +62,17 @@ def verify_package(row, raw):
     runtime = manifest.get("runtime", "python")
     require(type(manifest["api"]) is int and runtime == row["runtime"] and manifest.get("title", manifest["id"]) == row["title"]
             and all(row[k] == manifest[k] for k in ("id", "api", "version")), "Metadata mismatch")
+    resources = manifest.get("resources", {})
+    require(isinstance(resources,dict) and len(resources)<=4 and (not resources or manifest["api"]==2), "Invalid resources")
+    if manifest["api"]==2:
+        require(runtime!="html" and manifest["files"] in ([],["reference-images"]), "Invalid API 2 resources")
+    for key, resource in resources.items():
+        require(re.fullmatch("[a-z][a-z0-9_]{0,31}",key) and isinstance(resource,dict) and set(resource)=={"path","sha256","source","bytes"}
+                and resource["source"] in ("github","github-lfs") and type(resource["bytes"]) is int
+                and 1 <= resource["bytes"] <= 24 * 1024 * 1024
+                and isinstance(resource["path"],str) and isinstance(resource["sha256"],str)
+                and len(resource["path"])<=300 and re.fullmatch(r"[A-Za-z0-9_-]{1,80}/[A-Za-z0-9_-]{1,80}/[a-f0-9]{40}/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,12}",resource["path"])
+                and re.fullmatch("[0-9a-f]{64}",resource["sha256"]), "Expected a pinned resource")
     deps = manifest.get("dependencies", [])
     require(isinstance(deps, list) and len(deps)<=128 and all(isinstance(d,str) and len(d)<320 and
             re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*==[0-9][a-zA-Z0-9.+_!-]* --hash=sha256:[0-9a-f]{64}",d)

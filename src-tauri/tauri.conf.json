@@ -1,6 +1,6 @@
 {
   "productName": "screen-hud",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "identifier": "screen-hud",
   "build": {
     "beforeDevCommand": "npm run dev",

@@ -22,6 +22,17 @@ def send(value):
 def run():
     path = os.path.abspath(sys.argv[1])
     hello = json.loads(sys.stdin.buffer.readline())
+    if "resources" in hello:
+        import base64
+        import screenhud
+        import hashlib
+        from pathlib import Path
+        screenhud.resources = hello.pop("resources")
+        for asset in map(Path, screenhud.resources.values()):
+            if asset.stat().st_size > 24 * 1024 * 1024 or hashlib.sha256(asset.read_bytes()).hexdigest() != asset.stem:
+                raise ValueError("Plugin resource changed. Prepare components again.")
+        screenhud.reference_images = [base64.b64decode(image, validate=True)
+                                      for image in hello.pop("references", [])]
     spec = importlib.util.spec_from_file_location("screenhud_plugin", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module

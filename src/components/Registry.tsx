@@ -170,7 +170,7 @@ export function Registry({
       {results?.map((r) => {
         const existing = plugins.find((p) => p.name === r.id);
         const reason =
-          r.api !== 1 || !["html", "python", "python-html"].includes(r.runtime)
+          ![1, 2].includes(r.api) || !["html", "python", "python-html"].includes(r.runtime)
             ? tr("Incompatible")
             : existing && !existing.digest
               ? tr("Local folder")

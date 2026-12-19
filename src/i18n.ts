@@ -263,6 +263,20 @@ export function language(value: string) {
 }
 // Keep the original publisher name visible and searchable in both languages.
 const captions = new Map([
+  [
+    "An editable greeting with an optional timestamp.",
+    "在桌面显示一句问候，可修改文字、颜色和时间显示。",
+  ],
+  [
+    "Mask faces in a selected area. Detection can miss faces or lag behind motion.",
+    "框选画面，默认遮挡检测到的所有人脸。添加参考图后只遮挡匹配人脸，每张图限一人。可能漏检或延迟，录屏也可能没有遮罩，请勿依赖它脱敏。",
+  ],
+  ["Greeting", "问候语"],
+  ["Text size", "文字大小"],
+  ["Show timestamp", "显示时间"],
+  ["Mask color", "遮挡颜色"],
+  ["Extra coverage (%)", "扩大遮挡范围 (%)"],
+  ["Match threshold (%)", "匹配阈值 (%)"],
   ["Fine-tune the gap, arm length, stroke and center dot.", "调整准星的颜色、间距、线条和中心点。"],
   ["A center circle for aim practice or framing a subject.", "用屏幕中心的圆环练习瞄准或辅助构图。"],
   [
@@ -295,6 +309,8 @@ export function reason(text: string) {
   return tr(text);
 }
 const aliases = new Map([
+  ["HelloWorld", "HelloWorld 演示"],
+  ["FaceRecognition", "人脸遮挡"],
   ["Custom crosshair", "自定义准星"],
   ["Focus ring", "聚焦圆环"],
   ["Alignment guides", "对齐辅助线"],

@@ -29,7 +29,7 @@ async function check() {
         : { api: 0, input: "screen", output: "layer", trigger: "live", interval: 16, options: {} };
       return { name, path: "plugins/" + name, ...spec };
     });
-    const catalog = JSON.parse(fs.readFileSync("distribution/offline.json", "utf8")).map(
+    const catalog = JSON.parse(fs.readFileSync("tests/fixtures/layers.json", "utf8")).map(
       ({ payload, sha256 }) => {
         const { manifest: spec, html } = JSON.parse(payload);
         return {
@@ -67,6 +67,9 @@ async function check() {
         window.requireComponent = () => {
           const clock = plugins.find((p) => p.name === "Clock");
           clock.digest = "local-test";
+          for(const state of Object.values(d.states)) state.state="stopped";
+          clock.api = 2;
+          clock.files = ["reference-images"];
           d.needsSetup = ["Clock"];
           window.actions = [];
         };
@@ -98,6 +101,10 @@ async function check() {
             if (cmd !== "host") return;
             const { request } = args;
             const { op, config, id, start } = request;
+            if (op === "references") {
+              if(request.images) window.references = request.images;
+              return window.references?.length ?? 0;
+            }
             if (op === "applications") return ["C:\\Games\\Example.exe"];
             if (op === "scene" && request.action === "bind")
               d.library.scenes[0].application = request.application;
@@ -355,6 +362,18 @@ async function check() {
     await click("Rescan plugins");
     await click("Clock");
     await p.getByLabel("Instance name").fill("Keep settings");
+    const photo=await p.evaluate(()=>{
+      const canvas=document.createElement("canvas");
+      canvas.width=800; canvas.height=600;
+      return canvas.toDataURL().split(",")[1];
+    });
+    await p.locator('input[accept="image/jpeg,image/png"]').setInputFiles({
+      name:"test.png", mimeType:"image/png", buffer:Buffer.from(photo,"base64")
+    });
+    await p.getByText(/Reference images.*1\/8/).waitFor();
+    assert.ok(await p.evaluate(()=>window.references[0].startsWith("/9j/")));
+    await click("Clear images");
+    await p.getByText(/Reference images.*0\/8/).waitFor();
     await click("Download components");
     await p.getByText("Add & start").waitFor();
     assert.equal(await p.getByLabel("Instance name").inputValue(), "Keep settings");
@@ -416,6 +435,13 @@ async function check() {
     assert.equal((await p.locator(".box").boundingBox()).width, 150);
     await p.evaluate(() => window.renderLayers([]));
     assert.equal(await p.locator(".layer").count(), 0);
+    const demo = JSON.parse(JSON.parse(fs.readFileSync("distribution/offline.json","utf8"))[0].payload);
+    assert.equal(demo.manifest.id, "org.screenhud.helloworld");
+    await p.evaluate((html) => window.renderLayers([{id:20,page:true,serial:1,x:50,y:50,html,
+      settings:{message:"Hello <i>World</i>",size:18,color:"#ffffff",time:false}}]),demo.html);
+    await p.frameLocator("iframe").getByText("Hello <i>World</i>").waitFor();
+    assert.equal(await p.frameLocator("iframe").locator("time").isVisible(),false);
+    await p.evaluate(() => window.renderLayers([]));
     const spec = catalog[0];
     const settings = Object.fromEntries(Object.entries(spec.settings).map(([k, v]) => [k, v.default]));
     const layer = { id: 3, serial: 1, page: true, settings, x: 50, y: 50 };

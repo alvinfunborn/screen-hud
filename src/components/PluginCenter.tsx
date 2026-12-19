@@ -224,7 +224,20 @@ export default function PluginCenter({
               {!!p.files.length && (
                 <div>
                   {tr("Files · ")}
-                  {p.files.join(", ")}
+                  {p.api === 2
+                    ? zh
+                      ? "可读取你主动选择的参考图片"
+                      : "May read reference images you choose"
+                    : p.files.join(", ")}
+                </div>
+              )}
+              {p.resources && (
+                <div>
+                  {zh ? "插件资源" : "Resources"} · GitHub ·{" "}
+                  {(Object.values(p.resources).reduce((sum, r) => sum + r.bytes, 0) / 1048576).toFixed(
+                    1,
+                  )}{" "}
+                  MiB {zh ? "（运行组件另计）" : "(plus runtime and dependencies)"}
                 </div>
               )}
               {python && (
@@ -262,8 +275,8 @@ export default function PluginCenter({
               : "Check the source. Installation does not start this plugin."
             : op === "uninstall"
               ? zh
-                ? "移除当前和备份版本，保留场景设置与已下载的组件。"
-                : "Removes both versions. Scene settings and downloaded components stay on disk."
+                ? "移除两个版本及参考图片，保留场景设置与已下载的组件。"
+                : "Removes both versions and reference images. Scene settings and downloaded components stay on disk."
               : tr("Your scene settings stay saved. Review the new version before starting.")}
         </p>
         {!!users.length && (
@@ -386,8 +399,8 @@ export default function PluginCenter({
                 ? "选择插件添加到当前场景。"
                 : "Pick a plugin to add to this scene."
               : zh
-                ? "随应用提供，可离线使用，无需截图。"
-                : "Included overlays work offline without capturing your screen."}
+                ? "内置演示无需联网或截图。更多插件请打开 GitHub。"
+                : "Try the demo offline without screen capture. Open GitHub for more plugins."}
           </p>
           {installed && !local.length && (
             <div className="empty">{tr("Install a plugin from Discover or import a file.")}</div>

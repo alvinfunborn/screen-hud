@@ -1,4 +1,5 @@
 import { zh, tr, caption, pluginLabel } from "../i18n";
+import { ReferenceImages } from "./ReferenceImages";
 import { PluginSettings } from "./PluginSettings";
 import { PagePreview } from "./PluginCenter";
 import { invoke, Channel } from "@tauri-apps/api/core";
@@ -63,7 +64,11 @@ export function Permissions({ data, c }: { data: Snapshot; c: Instance }) {
       {!!p.files?.length && (
         <div>
           {tr("Files · ")}
-          {p.files.join(", ")}
+          {p.api === 2
+            ? zh
+              ? "仅可读取你选择的参考图片"
+              : "Only the reference images you choose"
+            : p.files.join(", ")}
         </div>
       )}
       <details>
@@ -219,6 +224,8 @@ export function Editor({
       });
   };
   const needsSetup = !!p.digest && !!data.needsSetup?.includes(p.name);
+  const [savingImages, setSavingImages] = useState(false);
+  const [stage, setStage] = useState("");
   const [preparing, prepare] = useState(false);
   const [failure, fail] = useState("");
   const mounted = useRef(false);
@@ -234,7 +241,22 @@ export function Editor({
     fail("");
     try {
       const progress = new Channel<string>();
-      progress.onmessage = () => {};
+      progress.onmessage = (s) =>
+        setStage(
+          s === "Downloading plugin resources"
+            ? zh
+              ? "下载插件资源…"
+              : "Downloading resources…"
+            : s === "Downloading and verifying pinned wheels"
+              ? zh
+                ? "下载并验证依赖…"
+                : "Checking dependencies…"
+              : s === "Downloading managed Python"
+                ? zh
+                  ? "下载运行组件…"
+                  : "Downloading runtime…"
+                : "",
+        );
       const info = await invoke<{ python?: string }>("runtime", {
         action: "check",
         info: null,
@@ -252,7 +274,7 @@ export function Editor({
     }
   };
   const save = async (start: boolean) => {
-    if (preparing || (start && needsSetup)) return;
+    if (savingImages || preparing || (start && needsSetup)) return;
     if (await send({ op: "save", config: c, start })) close();
   };
   return (
@@ -268,6 +290,19 @@ export function Editor({
       <div className="editor-body">
         <div className="page-side">
           {p.description !== p.name && <p>{caption(p.description)}</p>}
+          {p.digest && p.api === 2 && p.files.includes("reference-images") && (
+            <ReferenceImages
+              key={p.digest}
+              p={p}
+              running={data.library.scenes[data.library.active].instances.some(
+                (i) =>
+                  i.plugin === p.name &&
+                  ["running", "starting", "waiting"].includes(data.states[i.id]?.state),
+              )}
+              locked={savingImages || preparing}
+              onBusy={setSavingImages}
+            />
+          )}
           {p.runtime === "html" && !data.policyInvalid && !data.revoked?.includes(p.digest!) && (
             <PagePreview plugin={p} settings={defaultsFor(p, c.settings)} />
           )}
@@ -507,28 +542,32 @@ export function Editor({
                 ? "只启动你信任的插件。"
                 : "Start only plugins you trust."}
           </span>
-          <button disabled={preparing}>{active ? tr("Save & stop") : tr("Save only")}</button>
+          <button disabled={preparing || savingImages}>
+            {active ? tr("Save & stop") : tr("Save only")}
+          </button>
           {needsSetup || preparing ? (
             <button
               className="primary"
               type="button"
-              disabled={preparing}
+              disabled={preparing || savingImages}
               key="prepare"
               onClick={(event) => {
                 event.preventDefault();
                 void preparePlugin();
               }}
             >
-              {preparing
-                ? zh
-                  ? "正在准备…"
-                  : "Preparing…"
-                : zh
-                  ? "下载所需组件"
-                  : "Download components"}
+              {preparing && stage
+                ? stage
+                : preparing
+                  ? zh
+                    ? "正在准备…"
+                    : "Preparing…"
+                  : zh
+                    ? "下载所需组件"
+                    : "Download components"}
             </button>
           ) : (
-            <button key="launch" className="primary" id="launch">
+            <button disabled={savingImages} key="launch" className="primary" id="launch">
               {c.id
                 ? !active
                   ? tr("Save & start")

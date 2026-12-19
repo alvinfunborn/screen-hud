@@ -69,6 +69,7 @@ export type Plugin = {
   output: string;
   network: string[];
   files: string[];
+  resources?: Record<string, { source: string; path: string; sha256: string; bytes: number }>;
   dependencies: string[];
   options: Record<string, string[]>;
 };

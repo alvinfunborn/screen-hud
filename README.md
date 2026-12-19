@@ -6,21 +6,21 @@ Build a Windows desktop workspace from independent overlays and event monitors. 
 
 ![Screen HUD with simulated dual displays](docs/control-panel.png)
 
-## Download 1.0
+## Download 1.1
 
-Free for Windows x64 on [GitHub Releases](https://github.com/alvinfunborn/screen-hud/releases/latest) · [Installer](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/screen-hud_1.0.0_x64-setup.exe) · [Portable ZIP](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/ScreenHUD-1.0.0-windows-x64.zip). The host uses the [MIT license](LICENSE). Third-party plugins have their own terms.
+Free for Windows x64 on [GitHub Releases](https://github.com/alvinfunborn/screen-hud/releases/latest) · [Installer](https://github.com/alvinfunborn/screen-hud/releases/download/v1.1.0/screen-hud_1.1.0_x64-setup.exe) · [Portable ZIP](https://github.com/alvinfunborn/screen-hud/releases/download/v1.1.0/ScreenHUD-1.1.0-windows-x64.zip). The host uses the [MIT license](LICENSE). Third-party plugins have their own terms.
 
 In **Manage scenes**, bind a scene to a running app, review the permissions and allow automatic switching. Switching away stops the scene. Use **Position layer** to move, resize or reorder an overlay. Prefer borderless fullscreen for games. Exclusive fullscreen can obscure desktop windows. See the [Windows test results](docs/windows-compatibility.md).
 
 ## Quick start
 
-Use Windows 10/11 x64 with WebView2. Extract the ZIP and run `screen-hud.exe` or use the installer. Included overlays work offline. If a plugin needs a download, the editor will offer it before you start. Older [releases](https://github.com/alvinfunborn/screen-hud/releases) may use a different interface.
+Use Windows 10/11 x64 with WebView2. Extract the ZIP and run `screen-hud.exe` or use the installer. The HelloWorld demo works offline. If a plugin needs a download, the editor will offer it before you start. Older [releases](https://github.com/alvinfunborn/screen-hud/releases) may use a different interface.
 
-Try **Discover & install → Custom crosshair → Install & customize**. Change the color, gap and line width in the preview, then choose **Add & start**. Use the sliders button on any instance to edit its settings. Closing the editor discards unsaved changes.
+Try **Discover & install → HelloWorld → Install & customize**. Change the greeting, color and text size in the preview, then choose **Add & start**. Use the sliders button on any instance to edit its settings. Closing the editor discards unsaved changes.
 
 ![Live settings preview with demo data](docs/customize.png)
 
-The offline library includes a crosshair, a focus ring and alignment guides. Choose **Import .hudplugin** to review a local file. Stop instances before updating to a higher version. **Installed** supports switching back one version and uninstalling. Scene settings are retained. Checksums cannot establish publisher identity.
+HelloWorld is the only bundled demo. Open **GitHub** to find FaceRecognition and other plugins. FaceRecognition masks all detected faces in the selected region by default. Add a single-person reference photo to limit matching. Misses and delays are possible, and recordings may omit overlays. Do not rely on this for redaction. Choose **Import .hudplugin** to review a local file. Stop instances before updating to a higher version. **Installed** supports switching back one version and uninstalling. Scene settings are retained. Checksums cannot establish publisher identity.
 
 Create an HTML plugin with `python sdk/hud.py new plugins/Badge --runtime html --id studio.example.badge`. Declare settings in `plugin.json`, draw in `screen_hud.html`, then share the file produced by `python sdk/hud.py pack plugins/Badge`. See the [SDK](docs/sdk.md) for optional Python processing.
 
@@ -80,7 +80,7 @@ npm run tauri build -- --no-bundle
 
 UI checks use Edge and mock displays. Host tests use synthetic frames and real Python workers. The optional native smoke test requires uv, a free port 1420 and a closed desktop app. Run `npm run build`, `cargo build --manifest-path src-tauri/Cargo.toml --locked`, then `python tests/native_smoke.py`. It opens test layers, samples one 8×8 region locally and exercises MCP using temporary scenes. No screenshot is saved.
 
-Run `npm run tauri build` for a per-user NSIS installer. Run `python sdk/portable.py` after the build to package only the executable and [Windows guide](docs/windows.md). The offline library is embedded. The source tree includes development folders with full user access. Keep them out of desktop archives. Optional configuration defaults are shown below.
+Run `npm run tauri build` for a per-user NSIS installer. Run `python sdk/portable.py` after the build to package the executable, SDK, license and [Windows guide](docs/windows.md). The offline library is embedded. The source tree includes development folders with full user access. Keep them out of desktop archives. Optional configuration defaults are shown below.
 
 ```toml
 [monitoring]

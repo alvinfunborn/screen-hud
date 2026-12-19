@@ -189,6 +189,20 @@ pub fn change(
         prior.as_ref().map(|p| p.current.sha256.as_str()) == expected,
         "Installation changed. Refresh the library."
     );
+    // Keep photos for a rollback, but erase them when their version is discarded.
+    let discard = |pkg: &Package| -> Result<()> {
+        let p = pkg.inspect(dir)?;
+        if super::assets::allows_images(&p) {
+            super::assets::replace(&p, vec![])?;
+        }
+        Ok(())
+    };
+    let obsolete = prior
+        .as_ref()
+        .and_then(|p| p.previous.as_ref())
+        .filter(|_| action == "install")
+        .map(|p| p.inspect(dir))
+        .transpose()?;
     let next = match (action, prior, new) {
         ("install", prior, Some(pkg)) => {
             let next = pkg.inspect(dir)?;
@@ -230,7 +244,11 @@ pub fn change(
                 previous: Some(current),
             }
         }
-        ("uninstall", Some(_), None) => {
+        ("uninstall", Some(record), None) => {
+            discard(&record.current)?;
+            if let Some(old) = &record.previous {
+                discard(old)?;
+            }
             fs::remove_file(path)?;
             return Ok(None);
         }
@@ -246,6 +264,11 @@ pub fn change(
     let data = serde_json::to_vec(&next)?;
     ensure!(data.len() <= LIMIT * 3, "Package record too large");
     fs::write(&tmp, data)?;
+    if let Some(old) = obsolete {
+        if super::assets::allows_images(&old) && old.digest != plugin.digest {
+            super::assets::replace(&old, vec![])?;
+        }
+    }
     fs::rename(tmp, path)?;
     Ok(Some(plugin))
 }

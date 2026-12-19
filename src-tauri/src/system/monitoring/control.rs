@@ -206,6 +206,33 @@ impl Host {
                 self.revision += 1;
                 return Ok(Value::Null);
             }
+            "references" => {
+                let p = self
+                    .plugins
+                    .get(v["plugin"].as_str().unwrap_or(""))
+                    .ok_or_else(|| anyhow::anyhow!("Unknown plugin"))?;
+                ensure!(
+                    plugin::assets::allows_images(p) && p.digest.as_deref() == v["digest"].as_str(),
+                    "Review plugin version"
+                );
+                if let Some(images) = v.get("images") {
+                    ensure!(
+                        !self.preparing
+                            && !self.revoked(p)
+                            && !self.sessions.values().any(|s| s.plugin.name == p.name)
+                            && !self
+                                .lib
+                                .current()
+                                .iter()
+                                .any(|c| c.plugin == p.name && self.armed.contains(&c.id)),
+                        "Stop this plugin before changing reference images"
+                    );
+                    plugin::assets::replace(p, serde_json::from_value(images.clone())?)?;
+                    self.parked.clear();
+                    self.revision += 1;
+                }
+                return Ok(json!(plugin::assets::references(p)?.len()));
+            }
             "runtime_check" => {
                 ensure!(
                     !self.preparing

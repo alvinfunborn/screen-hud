@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod packages;
 mod plugin_state;
 pub mod registry;
@@ -32,6 +33,8 @@ pub struct Manifest {
     pub network: Vec<String>,
     pub files: Vec<String>,
     pub dependencies: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub resources: BTreeMap<String, assets::Resource>,
     #[serde(default)]
     pub settings: BTreeMap<String, settings::Field>,
     #[serde(default)]
@@ -84,7 +87,7 @@ impl Manifest {
         if self.runtime == "python-html" {
             ensure!(self.output == "layer", "Python + HTML requires a layer");
         }
-        ensure!(self.api == 1, "plugin.json: api must be 1");
+        assets::validate(self)?;
         ensure!(
             matches!(
                 self.input.as_str(),
@@ -165,6 +168,7 @@ impl Plugin {
             );
             Manifest {
                 api: 0,
+                resources: BTreeMap::new(),
                 id: None,
                 title: None,
                 runtime: python(),

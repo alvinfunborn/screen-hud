@@ -4,7 +4,7 @@
 
 ## 安装版与便携版开发
 
-从 1.0.1 起，两种桌面包都带有命令行工具。打开「设置 → 开发者 → 加载本地插件」，确认后点击「打开插件目录」。在它的上一级目录（包含 `screen-hud.exe`、`sdk` 和 `plugins`）打开 PowerShell，运行 `python sdk/hud.py --help`。也可以在源码仓库根目录使用同样的命令。CLI 需要本机 Python，纯 HTML 插件的日常使用不需要 Python。
+从 1.1 起，两种桌面包都带有命令行工具。打开「设置 → 开发者 → 加载本地插件」，确认后点击「打开插件目录」。在它的上一级目录（包含 `screen-hud.exe`、`sdk` 和 `plugins`）打开 PowerShell，运行 `python sdk/hud.py --help`。也可以在源码仓库根目录使用同样的命令。CLI 需要本机 Python，纯 HTML 插件的日常使用不需要 Python。
 
 安装版只扫描安装目录内的 `plugins`。把项目复制进去或在那里开发，点击侧栏刷新。每个插件使用单独的子目录，不要将个人文件放进分发包。开始运行后，可在实例「…」查看本地检查、回放和打包命令。请自行备份开发源码，尤其是在卸载或更换安装目录之前。
 
@@ -69,9 +69,17 @@ ScreenHUD.onUpdate(({settings}) => {
 
 接收方打开 **Discover & install → Import .hudplugin**，核对来源、访问声明及版本。安装后在 **Installed** 选 **Add to scene**。更新和切换版本前先停止该插件的所有实例。支持切换至上一个版本。卸载移除包的两个版本，保留场景和独立 Python 环境。内置发现页是随应用发布的离线目录。GitHub 索引格式、版本化 Release 和独立分仓见[宿主评审](https://github.com/alvinfunborn/screen-hud/blob/main/docs/host-review.md)。
 
+### 可选资源和图片输入
+
+Screen HUD 1.1 新增 API 2，供 python 和 python-html 使用。无需额外文件时继续用 API 1 即可。业务逻辑、页面、设置和依赖均由作者决定。已安装包不能直接联网，用户点击下载后由宿主准备组件。开发模式下本地代码使用当前账户的权限。
+
+- 在 [FaceRecognition 清单](https://github.com/alvinfunborn/screen-hud-plugins/blob/v1.1.0/FaceRecognition/plugin.json) 中查看 `resources`。每个键对应 `source`（`github` 或 `github-lfs`）、`path`（owner/repo/40 位小写提交哈希/文件路径）、`bytes` 和小写 `sha256`。最多 4 项，每项 24 MiB 以内。可放字典、模板或模型。插件通过 `screenhud.resources[key]` 获取本地路径，宿主不会自动执行这些文件。
+- 本地执行 `python sdk/hud.py resources <插件目录>` 下载到插件目录下的 `resources/<sha256>.<扩展名>`。开发时可以自行放入相同的文件。校验、回放和打包不会自动下载。发布包不含资源，发布前确认上游许可和可用性。
+- 如需用户选图，声明 `"files": ["reference-images"]`。宿主在已安装包的设置页提供选择器。用户可提供最多 8 张 JPG 或 PNG。插件在 setup 前收到 `screenhud.reference_images`，即最长边 480 像素的 JPEG 字节列表，无原文件路径。未选择或本地回放时列表为空。图片按安装包摘要隔离，同一版本的不同场景共用。请在插件说明中写明用途和未提供图片时的行为。
+
 ### 准备 GitHub Release
 
-桌面版 1.0 继续支持 API 1，无需修改旧清单。将下方路径和仓库替换成自己的项目。
+桌面版 1.1 继续支持 API 1，无需修改旧清单。将下方路径和仓库替换成自己的项目。
 
 ```powershell
 python sdk/hud.py check plugins/MyClock
@@ -82,7 +90,7 @@ python sdk/hud.py release plugins/MyClock --repository owner/repo --out packages
 
 ## Python 依赖
 
-本地开发目录使用 `python sdk/hud.py env plugins/Counter` 创建或查找 `.venv`。可用打印的解释器路径执行 `-m pip install`。本地目录和旧版插件保留用户权限。API 1 本地实例优先使用插件自身的 `.venv/Scripts/python.exe`，否则使用 `SCREENHUD_PYTHON` 指定的解释器或系统 `python`。已安装的包单独使用宿主管理的 Python。
+本地开发目录使用 `python sdk/hud.py env plugins/Counter` 创建或查找 `.venv`。可用打印的解释器路径执行 `-m pip install`。本地目录和旧版插件保留用户权限。API 1 和 2 的本地实例优先使用插件自身的 `.venv/Scripts/python.exe`，否则使用 `SCREENHUD_PYTHON` 指定的解释器或系统 `python`。已安装的包单独使用宿主管理的 Python。
 
 打包的 Python 由宿主在 Windows AppContainer 中启动，不授予网络能力。先在 **设置 → 运行环境** 下载托管 CPython 3.13.13 x64。无依赖包首次启动会准备容器，其他包需点击 **准备环境**。依赖位于 `packages/envs/<digest>/3.13.13`，每项必须使用 `name==1.2.3 --hash=sha256:<64位小写十六进制摘要>`，包含传递依赖。宿主按需获取 pip 和兼容 Windows x64、CPython 3.13 的 wheel，禁止源码构建。打包前检查格式，准备时才能确认下载、平台和摘要是否匹配。可在设置中修复解释器、查看占用、清理闲置环境。
 
@@ -109,7 +117,7 @@ python sdk/hud.py replay plugins/InspectPoint --width 320 --height 180 --bgra fi
 
 在控制台点击插件库的刷新图标，新建实例，审核输入与去向后启动。修改代码后停止再启动，暂停可能保留工作进程。已保存的场景不会随插件代码自动迁移。
 
-在开发模式下，可以在运行中实例的更多菜单勾选「热重载此实例」。它只适用于本地可信的 API 1 插件。保存入口文件后会重新启动该实例，内存状态会重置。清单变动需重新扫描并审核。停止后再次运行需重新勾选。已安装的包不参与热重载。
+在开发模式下，可以在运行中实例的更多菜单勾选「热重载此实例」。它只适用于本地可信的 API 1 或 2 插件。保存入口文件后会重新启动该实例，内存状态会重置。清单变动需重新扫描并审核。停止后再次运行需重新勾选。已安装的包不参与热重载。
 
 `python sdk/hud.py replay plugins/MyClock --frames 50 --profile` 向标准错误输出回放的 p50、p95 和 p99 往返耗时，标准输出保留逐帧结果。该耗时不包含桌面采集和合成。
 
