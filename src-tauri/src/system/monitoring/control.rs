@@ -1,7 +1,16 @@
 use super::*;
 
 impl Host {
-    fn snapshot(&self, now: u64, agent: bool) -> Value {
+    pub(super) fn apply_scan(&mut self, catalog: ScanResult) {
+        (self.plugins, self.issues) = catalog;
+        for id in self.armed.clone() {
+            self.retire(id, "paused", Some("Review after scan"), false);
+        }
+        self.approved.clear();
+        self.parked.clear();
+        self.revision += 1;
+    }
+    pub(super) fn snapshot(&self, now: u64, agent: bool) -> Value {
         self.snapshot_for(now, agent, None)
     }
     fn snapshot_for(&self, now: u64, agent: bool, known: Option<u64>) -> Value {
@@ -11,6 +20,7 @@ impl Host {
         }
         let mut result = json!({"revision":self.revision,"now":now,
             "hiddenAll":self.hidden_all,"states":states,"counts":self.counts,"approved":self.approved,"bridge":self.bridge.is_some()});
+        result["telemetry"] = json!(self.telemetry);
         if !agent && known == Some(self.revision) {
             result["partial"] = json!(true);
             return result;
@@ -36,11 +46,22 @@ impl Host {
                         Some(p) if self.revoked(p) => {
                             "Release revoked. Update or uninstall.".into()
                         }
+                        Some(p) if plugin::runtime::needs_setup(p) => {
+                            "Prepare managed Python in Settings".into()
+                        }
                         Some(p) => c.validate(&p.spec, &self.displays).err()?.to_string(),
                     };
                     Some((c.id, reason))
                 })
                 .collect();
+            result["desktop"] = json!(self.desktop);
+            result["lastSync"] = json!(std::fs::metadata(
+                self.file.with_file_name("registry-checked")
+            )
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs()));
             result["policyInvalid"] = json!(self.policy_invalid);
             result["revoked"] = json!(self.policy.revoked);
             result["blocked"] = json!(blocked);
@@ -70,6 +91,8 @@ impl Host {
         self.commit(lib)?;
         self.hidden_all = false;
         self.anchor = None;
+        self.armed.clear();
+        self.waiting_hidden.clear();
         self.sessions.clear();
         self.status.clear();
         self.parked.clear();
@@ -103,17 +126,35 @@ impl Host {
             }
         }
         match op {
+            "applications" => return Ok(json!(focus::apps())),
+            "runtime_done" => {
+                self.preparing = false;
+                self.revision += 1;
+                return Ok(Value::Null);
+            }
             "runtime_check" => {
-                let p = self
-                    .plugins
-                    .get(v["plugin"].as_str().unwrap_or(""))
-                    .ok_or_else(|| anyhow::anyhow!("Unknown plugin"))?;
                 ensure!(
-                    !self.revoked(p)
-                        && p.digest.is_some()
-                        && p.digest.as_deref() == v["digest"].as_str(),
-                    "Package changed or revoked"
+                    !self.preparing
+                        && !self
+                            .sessions
+                            .values()
+                            .any(|s| s.plugin.digest.is_some() && s.worker.is_some()),
+                    "Stop packaged Python workers before runtime changes"
                 );
+                if v["action"] == "prepare" {
+                    let p = self
+                        .plugins
+                        .get(v["plugin"].as_str().unwrap_or(""))
+                        .ok_or_else(|| anyhow::anyhow!("Unknown plugin"))?;
+                    ensure!(
+                        !self.revoked(p)
+                            && p.digest.is_some()
+                            && p.digest.as_deref() == v["digest"].as_str(),
+                        "Package changed or revoked"
+                    );
+                }
+                self.parked.clear();
+                self.preparing = true;
                 return Ok(Value::Null);
             }
             "begin_anchor" => {
@@ -159,11 +200,13 @@ impl Host {
                 }
             }
             "policy" => {
-                let policy = plugin::registry::signed_policy(
-                    v["index"].as_str().unwrap_or(""),
-                    v["proof"].as_str().unwrap_or(""),
-                )?;
-                if self.policy.signature == policy.signature {
+                let policy = plugin::registry::policy(v["index"].as_str().unwrap_or(""))?;
+                if !self.policy_invalid
+                    && self.policy.sequence == policy.sequence
+                    && self.policy.revoked == policy.revoked
+                {
+                    std::fs::write(self.file.with_file_name("registry-checked"), b"")?;
+                    self.revision += 1;
                     return Ok(Value::Null);
                 }
                 ensure!(
@@ -173,12 +216,10 @@ impl Host {
                 );
                 let file = self.file.with_file_name("registry-policy.json");
                 let tmp = file.with_extension("tmp");
-                std::fs::write(
-                    &tmp,
-                    serde_json::to_vec(&json!({"index":v["index"],"proof":v["proof"]}))?,
-                )?;
+                std::fs::write(&tmp, serde_json::to_vec(&json!({"index":v["index"]}))?)?;
                 std::fs::rename(tmp, file)?;
                 self.policy = policy;
+                let _ = std::fs::write(self.file.with_file_name("registry-checked"), b"");
                 self.policy_invalid = false;
                 let ids: Vec<_> = self
                     .lib
@@ -197,6 +238,26 @@ impl Host {
                     self.fail(id, "Release revoked. Update or uninstall.");
                 }
                 self.revision += 1;
+                return Ok(Value::Null);
+            }
+            "page_status" => {
+                let key = self
+                    .surfaces
+                    .iter()
+                    .find(|(_, surface)| v["label"] == surface.label && surface.known.contains(&id))
+                    .map(|(key, _)| key);
+                if let Some(s) = self.sessions.values_mut().find(|s| {
+                    key.is_some() && s.target.as_ref() == key && s.id == id && s.html.is_some()
+                }) {
+                    if s.page_state != Some("error") {
+                        s.page_state = match v["state"].as_str() {
+                            Some("frame") => Some("frame"),
+                            Some("error") => Some("error"),
+                            Some("timeout") => Some("timeout"),
+                            _ => bail!("Invalid page state"),
+                        };
+                    }
+                }
                 return Ok(Value::Null);
             }
             "ready" => {
@@ -221,7 +282,7 @@ impl Host {
                     if self.revoked(&p) {
                         continue;
                     }
-                    ensure!(p.official, "Unsigned offline entry");
+
                     let mut item = json!(p);
                     item["preview"] = json!(p.page()?);
                     catalog.push(item);
@@ -245,6 +306,7 @@ impl Host {
                     !self.policy_invalid || op == "uninstall",
                     "Reconnect to the official registry to repair the local policy"
                 );
+                ensure!(!self.preparing, "Wait for runtime setup");
                 let pkg = if matches!(op, "inspect" | "install") {
                     if let Some(raw) = v["package"].as_str() {
                         Some(plugin::packages::Package::parse(raw)?)
@@ -293,7 +355,8 @@ impl Host {
                     .map(|i| i.id)
                     .collect();
                 ensure!(
-                    !ids.iter().any(|id| self.sessions.contains_key(id)
+                    !ids.iter().any(|id| self.armed.contains(id)
+                        || self.sessions.contains_key(id)
                         || self.status.get(id).is_some_and(|s| s["state"] == "paused")),
                     "Stop this plugin's instances first."
                 );
@@ -317,11 +380,40 @@ impl Host {
                 }
                 self.revision += 1;
             }
-            "scan" => {
-                (self.plugins, self.issues) = plugin::scan(&self.file.with_file_name("packages"));
-                self.approved.clear();
-                self.parked.clear();
+            "desktop" => {
+                let next: Desktop = serde_json::from_value(v["desktop"].clone())?;
+                ensure!(
+                    matches!(next.budget.as_str(), "eco" | "balanced" | "fast"),
+                    "Invalid performance mode"
+                );
+                let path = self.file.with_file_name("desktop.json");
+                let tmp = path.with_extension("tmp");
+                std::fs::write(&tmp, serde_json::to_vec(&next)?)?;
+                std::fs::rename(tmp, path)?;
+                if next.developer != self.desktop.developer || next.exclude != self.desktop.exclude
+                {
+                    self.stop_all();
+                    (self.plugins, self.issues) =
+                        plugin::scan(&self.file.with_file_name("packages"), next.developer);
+                }
+                self.desktop = next;
                 self.revision += 1;
+            }
+            "quarantine" => {
+                let id = v["plugin"].as_str().unwrap_or("");
+                ensure!(
+                    !self.sessions.values().any(|s| s.plugin.name == id),
+                    "Stop the plugin before repair"
+                );
+                let dir = self.file.with_file_name("packages");
+                plugin::packages::quarantine(&dir, id)?;
+                return self.command(json!({"op":"scan"}), now, false);
+            }
+            "scan" => {
+                self.apply_scan(plugin::scan(
+                    &self.file.with_file_name("packages"),
+                    self.desktop.developer,
+                ));
             }
             "save" => {
                 let mut c: Instance = serde_json::from_value(v["config"].clone())?;
@@ -352,6 +444,8 @@ impl Host {
                         s.plugin.name == c.plugin
                             && s.plugin.spec == p.spec
                             && s.plugin.digest == p.digest
+                            && c.application.is_none()
+                            && !self.armed.contains(&c.id)
                             && s.target == c.target
                             && s.html == p.page().ok()
                     });
@@ -451,7 +545,10 @@ impl Host {
                         }
                     }
                     "pause" => {
-                        ensure!(self.sessions.contains_key(&id), "Not running");
+                        ensure!(
+                            self.sessions.contains_key(&id) || self.armed.contains(&id),
+                            "Not running"
+                        );
                         self.retire(id, "paused", None, true)
                     }
                     "stop" => {

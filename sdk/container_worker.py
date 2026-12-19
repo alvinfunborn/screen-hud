@@ -5,49 +5,29 @@ import json
 import os
 import subprocess
 import sys
-import shutil
 from pathlib import Path
 
 
 def prepare(target, sid):
-    import tempfile
-    if (target / ".ready").is_file():
-        return str(target / "python.exe")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        stage = Path(tmp) / "runtime"
-        copy_runtime(stage, sid)
-        try:
-            stage.rename(target)
-        except FileExistsError:
-            if not (target / ".ready").is_file():
-                raise
-    return str(target / "python.exe")
-
-
-def copy_runtime(target, sid):
-    """Copy only interpreter files and the standard library. Restrict the read grant to this SID."""
-    exe = target / "python.exe"
-    mark = target / ".ready"
-    if not mark.is_file():
-        base = Path(sys.base_prefix).resolve()
-        target.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(Path(sys._base_executable).resolve(), exe)
-        for pattern in ("python3*.dll", "vcruntime*.dll", "python3*.zip"):
-            for file in base.glob(pattern):
-                shutil.copy2(file, target / file.name)
-        for name in ("DLLs", "Lib"):
-            if (base / name).is_dir():
-                shutil.copytree(base/name, target/name, dirs_exist_ok=True,
-                                ignore=shutil.ignore_patterns("site-packages", "__pycache__", "test", "tests", "idlelib", "turtledemo", "ensurepip"))
+    # Only the host's checksum-pinned embeddable distribution may be shared.
+    base = Path(sys.executable).resolve().parent
+    if not (base / "python313._pth").is_file() or not (base / "python313.zip").is_file():
+        raise RuntimeError("Managed Python required")
+    target.mkdir(parents=True, exist_ok=True)
+    marker = target / ".ready"
+    generation = (base / ".generation").read_text(encoding="ascii")
+    if not marker.is_file() or marker.read_text(encoding="ascii") != generation:
         ptr = W.LPWSTR()
         checked(C.WinDLL("advapi32").ConvertSidToStringSidW(sid, C.byref(ptr)))
         grant = "*" + ptr.value + ":(OI)(CI)RX"
         kernel.LocalFree(ptr)
-        subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe"), str(target),
-                        "/grant:r", grant, "/Q"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        mark.touch()
-    return str(exe)
+        for directory in (base, target):
+            subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe"),
+                            str(directory), "/grant:r", grant, "/Q"], check=True,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        marker.write_text(generation, encoding="ascii")
+    return str(base / "python.exe")
+
 
 P = C.c_void_p
 SIZE = C.c_size_t
@@ -77,7 +57,7 @@ def checked(ok):
 
 def launch():
     # Rust creates a kill-on-close job before releasing this gate.
-    if sys.argv[3] != '--prepare' and os.read(0, 1) != b"G":
+    if sys.argv[3] not in ("--prepare", "--remove") and os.read(0, 1) != b"G":
         raise RuntimeError("Missing host gate")
     app_id, directory, script, path = sys.argv[1:]
     sid = P()
@@ -87,6 +67,17 @@ def launch():
         rc = userenv.DeriveAppContainerSidFromAppContainerName(app_id, C.byref(sid))
     if rc != 0:
         raise RuntimeError("Cannot create container identity: " + hex(rc & 0xffffffff))
+    if script == "--remove":
+        ptr = W.LPWSTR()
+        checked(C.WinDLL("advapi32").ConvertSidToStringSidW(sid, C.byref(ptr)))
+        subprocess.run([os.path.join(os.environ["SystemRoot"], "System32", "icacls.exe"),
+                        str(Path(sys.executable).parent), "/remove:g", "*" + ptr.value, "/Q"],
+                       check=True, stdout=subprocess.DEVNULL)
+        kernel.LocalFree(ptr)
+        C.WinDLL("advapi32").FreeSid(sid)
+        if userenv.DeleteAppContainerProfile(app_id) != 0:
+            raise RuntimeError("Profile is in use")
+        return
     exe = prepare(Path(directory),sid)
     if script == "--prepare":
         C.WinDLL("advapi32").FreeSid(sid)
@@ -105,6 +96,8 @@ def launch():
         checked(kernel.SetHandleInformation(P(handle), 1, 1))
     for attr, value in ((0x00020002, handles), (0x00020009, security)):
         checked(kernel.UpdateProcThreadAttribute(buf, 0, SIZE(attr), C.byref(value), SIZE(C.sizeof(value)), None, None))
+    wheels = Path(directory) / "wheels"
+    script = "import sys;sys.path.append(" + repr(str(wheels)) + ")\n" + script
     args = [exe, "-I", "-B", "-u", "-X", "utf8", "-c", script, path]
     cmd = C.create_unicode_buffer(subprocess.list2cmdline(args))
     system = os.environ["SystemRoot"]

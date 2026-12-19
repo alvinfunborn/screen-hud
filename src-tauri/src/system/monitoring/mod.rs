@@ -1,6 +1,7 @@
 mod bridge;
 mod capture;
 mod control;
+mod focus;
 mod model;
 mod session;
 use crate::{
@@ -27,15 +28,22 @@ use std::{
 use tokio::sync::oneshot;
 
 type Response = Result<Value, String>;
+type ScanResult = (BTreeMap<String, Plugin>, Vec<plugin::ScanIssue>);
+type PendingScan = (mpsc::Receiver<ScanResult>, oneshot::Sender<Response>);
 type Message = (Value, oneshot::Sender<Response>);
+// Stop wins over subsequent capture work even when a slower command is ahead of it.
+static STOP_PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+use std::sync::atomic::Ordering;
+
 static HOST: OnceLock<Sender<Message>> = OnceLock::new();
 
 pub async fn request(value: Value) -> Response {
     let (tx, rx) = oneshot::channel();
-    HOST.get()
-        .ok_or("Host not ready")?
-        .send((value, tx))
-        .map_err(|_| "Host offline")?;
+    let host = HOST.get().ok_or("Host not ready")?;
+    if value["op"] == "stop_all" {
+        STOP_PENDING.fetch_add(1, Ordering::SeqCst);
+    }
+    host.send((value, tx)).map_err(|_| "Host offline")?;
     rx.await.map_err(|_| "Host closed")?
 }
 
@@ -64,6 +72,7 @@ pub fn initialize() -> Result<(), Box<dyn std::error::Error>> {
             let start = Instant::now();
             let mut refresh = 0;
             let mut bridge_poll = 0;
+            let mut scan: Option<PendingScan> = None;
             loop {
                 let delay = if host.sessions.values().any(|s| s.worker.is_some()) {
                     8
@@ -73,7 +82,9 @@ pub fn initialize() -> Result<(), Box<dyn std::error::Error>> {
                 let message = rx.recv_timeout(Duration::from_millis(delay));
                 let now = start.elapsed().as_millis() as u64;
                 if now >= refresh {
-                    host.refresh(monitor::list_monitors().unwrap_or_default());
+                    if let Ok(displays) = monitor::list_monitors() {
+                        host.refresh(displays)
+                    }
                     refresh = now + 1000;
                 }
                 if let Ok((value, reply)) = message {
@@ -81,8 +92,51 @@ pub fn initialize() -> Result<(), Box<dyn std::error::Error>> {
                         host.stop_all();
                         break;
                     }
-                    let result = host.command(value, now, false).map_err(|e| e.to_string());
-                    let _ = reply.send(result);
+                    if value["op"] == "scan" {
+                        if scan.is_some() {
+                            let _ = reply.send(Err("Plugin scan in progress".into()));
+                        } else {
+                            let path = host.file.with_file_name("packages");
+                            let developer = host.desktop.developer;
+                            let (tx, rx) = mpsc::channel();
+                            thread::spawn(move || {
+                                let _ = tx.send(plugin::scan(&path, developer));
+                            });
+                            scan = Some((rx, reply));
+                        }
+                    } else {
+                        // Never apply an obsolete catalog over an install, removal or mode change.
+                        if matches!(
+                            value["op"].as_str(),
+                            Some("install" | "uninstall" | "rollback" | "desktop" | "quarantine")
+                        ) {
+                            if let Some((_, reply)) = scan.take() {
+                                let _ = reply.send(Err("Library changed during scan".into()));
+                            }
+                        }
+                        let stopping = value["op"] == "stop_all";
+                        let result = host.command(value, now, false).map_err(|e| e.to_string());
+                        if stopping {
+                            STOP_PENDING.fetch_sub(1, Ordering::SeqCst);
+                        }
+                        let _ = reply.send(result);
+                    }
+                }
+                if let Some((rx, reply)) = scan.take() {
+                    match rx.try_recv() {
+                        Ok(catalog) => {
+                            host.apply_scan(catalog);
+                            let _ = reply.send(Ok(host.snapshot(now, false)));
+                        }
+                        Err(TryRecvError::Empty) => scan = Some((rx, reply)),
+                        Err(TryRecvError::Disconnected) => {
+                            let _ = reply.send(Err("Plugin scan interrupted".into()));
+                        }
+                    }
+                }
+                if STOP_PENDING.load(Ordering::SeqCst) > 0 {
+                    host.stop_all();
+                    continue;
                 }
                 if now >= bridge_poll {
                     if let Some(bridge) = &host.bridge {
@@ -99,7 +153,35 @@ pub fn initialize() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+struct Desktop {
+    developer: bool,
+    budget: String,
+    exclude: bool,
+    sync: bool,
+    updates: bool,
+}
+impl Default for Desktop {
+    fn default() -> Self {
+        Self {
+            developer: cfg!(test),
+            budget: "balanced".into(),
+            exclude: true,
+            sync: false,
+            updates: false,
+        }
+    }
+}
 struct Host {
+    desktop: Desktop,
+    preparing: bool,
+    armed: HashSet<u64>,
+    waiting_hidden: HashSet<u64>,
+    front: Option<String>,
+    stable_since: u64,
+    telemetry: HashMap<String, Value>,
+    capturing: bool,
     file: PathBuf,
     recovery: Option<String>,
     policy: plugin::registry::Policy,
@@ -130,19 +212,28 @@ struct Host {
 impl Host {
     fn load(file: PathBuf) -> Result<Self> {
         let (lib, recovery) = Library::open(&file)?;
-        let (plugins, issues) = plugin::scan(&file.with_file_name("packages"));
+        let desktop: Desktop = std::fs::read(file.with_file_name("desktop.json"))
+            .ok()
+            .and_then(|r| serde_json::from_slice(&r).ok())
+            .unwrap_or_default();
+        let (plugins, issues) = plugin::scan(&file.with_file_name("packages"), desktop.developer);
         let policy_path = file.with_file_name("registry-policy.json");
         let saved = (|| -> Result<_> {
             if !policy_path.try_exists()? {
                 return Ok(plugin::registry::Policy::default());
             }
             let data: Value = serde_json::from_slice(&std::fs::read(policy_path)?)?;
-            plugin::registry::signed_policy(
-                data["index"].as_str().unwrap_or(""),
-                data["proof"].as_str().unwrap_or(""),
-            )
+            plugin::registry::policy(data["index"].as_str().unwrap_or(""))
         })();
         Ok(Self {
+            desktop,
+            preparing: false,
+            armed: HashSet::new(),
+            waiting_hidden: HashSet::new(),
+            front: None,
+            stable_since: 0,
+            telemetry: HashMap::new(),
+            capturing: false,
             policy_invalid: saved.is_err(),
             policy: saved.unwrap_or_default(),
             hidden_all: false,
@@ -176,27 +267,66 @@ impl Host {
         }
         self.geometry += 1;
         self.displays = displays;
-        self.approved.clear();
-        self.parked.clear();
         self.note = None;
         self.anchor = None;
+        let valid: HashSet<_> = self.displays.iter().map(|d| d.key.clone()).collect();
         let affected: Vec<_> = self
-            .sessions
+            .lib
+            .current()
             .iter()
-            .filter(|(_, s)| s.source.is_some() || s.target.is_some())
-            .map(|(&id, _)| id)
+            .filter(|c| {
+                [&c.source, &c.target]
+                    .into_iter()
+                    .flatten()
+                    .any(|k| !valid.contains(k))
+            })
+            .map(|c| c.id)
             .collect();
         for id in affected {
-            self.retire(
-                id,
-                "paused",
-                Some("Display layout changed. Check bindings."),
-                false,
-            );
+            self.approved.remove(&id);
+            if self.sessions.contains_key(&id)
+                || self.parked.contains_key(&id)
+                || self.armed.contains(&id)
+            {
+                self.retire(
+                    id,
+                    "paused",
+                    Some("Display layout changed. Check bindings."),
+                    false,
+                )
+            }
         }
-        self.surfaces.clear();
-        self.captures.clear();
+        self.surfaces.retain(|key, _| valid.contains(key));
+        self.captures.retain(|key, _| valid.contains(key));
+        self.telemetry.retain(|key, _| valid.contains(key));
+        self.dirty();
         self.revision += 1;
+    }
+    fn dirty_focus(&mut self, front: Option<String>, now: u64) {
+        if self.front != front {
+            self.front = front;
+            self.stable_since = now;
+        }
+        let ids: Vec<_> = self.armed.iter().copied().collect();
+        for id in ids {
+            let eligible = self
+                .lib
+                .get(id)
+                .is_ok_and(|c| c.application.as_ref() == self.front.as_ref())
+                && now >= self.stable_since + 180;
+            if !eligible && self.sessions.contains_key(&id) {
+                let hidden = self.sessions[&id].hidden;
+                self.retire(id, "waiting", None, false);
+                if hidden {
+                    self.waiting_hidden.insert(id);
+                }
+                self.armed.insert(id);
+            } else if eligible && !self.sessions.contains_key(&id) {
+                if let Err(e) = self.start(id, now) {
+                    self.fail(id, &e.to_string())
+                }
+            }
+        }
     }
     fn dirty(&mut self) {
         for s in self.surfaces.values_mut() {
@@ -204,6 +334,8 @@ impl Host {
         }
     }
     fn retire(&mut self, id: u64, state: &str, error: Option<&str>, preserve: bool) {
+        self.armed.remove(&id);
+        self.waiting_hidden.remove(&id);
         let mut status = json!({});
         if let Some(s) = self.sessions.remove(&id) {
             status = s.status();
@@ -231,6 +363,7 @@ impl Host {
         self.retire(id, "failed", Some(e), false)
     }
     fn stop_all(&mut self) {
+        self.bridge = None;
         self.hidden_all = false;
         let ids: Vec<_> = self.lib.current().iter().map(|c| c.id).collect();
         for id in ids {
@@ -252,7 +385,11 @@ impl Host {
         if !self.surfaces.contains_key(key) {
             let m = model::display(&self.displays, &Some(key.to_string()))?;
             self.generation += 1;
-            let window = Surface::open(m, &format!("surface-{}", self.generation))?;
+            let window = Surface::open(
+                m,
+                &format!("surface-{}", self.generation),
+                self.desktop.exclude,
+            )?;
             self.surfaces.insert(key.to_string(), window);
         }
         Ok(())
@@ -271,9 +408,24 @@ impl Host {
             .get(&c.plugin)
             .ok_or_else(|| anyhow::anyhow!("Plugin not found"))?
             .clone();
+        if p.digest.is_some() && p.spec.runtime != "html" {
+            ensure!(!self.preparing, "Runtime setup already in progress");
+            ensure!(
+                !plugin::runtime::needs_setup(&p),
+                "Prepare managed Python in Settings"
+            );
+        }
         ensure!(!self.revoked(&p), "Release revoked. Update or uninstall.");
         ensure!(p.unchanged()?, "Plugin changed. Refresh plugins first.");
         c.validate(&p.spec, &self.displays)?;
+        if let Some(app) = c.application.as_ref() {
+            self.armed.insert(id);
+            if self.front.as_ref() != Some(app) || now < self.stable_since + 180 {
+                self.status.insert(id,json!({"state":"waiting","pixels":false,"hasLayer":false,"hidden":self.waiting_hidden.contains(&id)}));
+                self.revision += 1;
+                return Ok(());
+            }
+        }
         if let Some(key) = &c.target {
             self.surface(key)?;
         }
@@ -287,12 +439,43 @@ impl Host {
             self.geometry,
             self.parked.remove(&id),
         )?;
+        let mut session = session;
+        session.hidden = self.waiting_hidden.remove(&id);
         self.sessions.insert(id, session);
         self.status.remove(&id);
         self.revision += 1;
         Ok(())
     }
     fn tick(&mut self, now: u64) {
+        if !self.armed.is_empty() {
+            self.dirty_focus(focus::current(), now)
+        } else {
+            self.front = None;
+        }
+        if self.sessions.values().any(|s| s.view.is_some()) && !focus::unlocked() {
+            let ids: Vec<_> = self
+                .sessions
+                .iter()
+                .filter(|(_, s)| s.view.is_some())
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ids {
+                self.approved.remove(&id);
+                self.retire(id, "paused", Some("Desktop locked. Review input."), false)
+            }
+            self.captures.clear();
+        }
+        let capturing = self.sessions.values().any(|s| s.view.is_some());
+        if self.capturing != capturing {
+            self.capturing = capturing;
+            #[cfg(not(test))]
+            crate::app::capture_indicator(capturing);
+        }
+        let minimum = match self.desktop.budget.as_str() {
+            "eco" => 100,
+            "fast" => 8,
+            _ => 33,
+        };
         let mut failed = vec![];
         let mut groups: HashMap<String, Vec<Request>> = HashMap::new();
         let mut sources = HashSet::new();
@@ -337,6 +520,9 @@ impl Host {
                 if self.captures.get(&key).is_some_and(|cap| cap.busy) {
                     continue;
                 }
+                if !s.manual && s.delivered > 0 && now < s.frame_time.saturating_add(minimum) {
+                    continue;
+                }
                 if s.due(now) {
                     groups.entry(key).or_default().push(Request {
                         session: s.id,
@@ -372,15 +558,23 @@ impl Host {
             self.sequence += 1;
             let cap = self.captures.get_mut(&key).unwrap();
             cap.busy = true;
+            let fresh = requests.iter().any(|req| {
+                self.sessions
+                    .values()
+                    .any(|s| s.id == req.session && (s.manual || s.delivered == 0))
+            });
             let _ = cap.tx.try_send(Batch {
+                fresh,
                 requests,
                 time: now,
                 sequence: self.sequence,
             });
         }
+        let mut focus_lost = false;
         for (key, cap) in &mut self.captures {
             match cap.rx.try_recv() {
-                Ok((batch, frames)) => {
+                Ok((batch, frames, stats)) => {
+                    self.telemetry.insert(key.clone(), stats);
                     cap.busy = false;
                     *self.counts.entry(key.clone()).or_default() += 1;
                     for req in batch.requests {
@@ -394,6 +588,15 @@ impl Host {
                             failed.push((id, "Capture failed".into()));
                             continue;
                         };
+                        if STOP_PENDING.load(Ordering::SeqCst) > 0 {
+                            continue;
+                        }
+                        if self.armed.contains(&id)
+                            && (focus_lost || focus::current() != self.front)
+                        {
+                            focus_lost = true;
+                            continue;
+                        }
                         if let Err(e) =
                             s.submit(Some(frame.clone()), batch.sequence, batch.time, now)
                         {
@@ -410,6 +613,9 @@ impl Host {
                 }
                 Err(TryRecvError::Empty) => {}
             }
+        }
+        if focus_lost {
+            self.dirty_focus(None, now);
         }
         for (id, e) in failed {
             self.fail(id, &e)

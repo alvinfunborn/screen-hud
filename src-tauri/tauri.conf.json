@@ -1,6 +1,6 @@
 {
   "productName": "screen-hud",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "screen-hud",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -25,7 +25,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": "app",
+    "useLocalToolsDir": true,
+    "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -34,6 +35,11 @@
       "icons/icon.ico"
     ],
     "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "SimpChinese"],
+        "displayLanguageSelector": true
+      },
       "wix": {
         "enableElevatedUpdateTask": true
       }

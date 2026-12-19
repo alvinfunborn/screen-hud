@@ -68,11 +68,11 @@ impl Worker {
         }
         let sandboxed = plugin.content.is_some();
         if let Some(digest) = &plugin.digest {
-            let target = plugin
-                .path
-                .with_file_name("envs")
-                .join(digest)
-                .join("container");
+            let target = super::runtime::environment(&plugin.path, digest);
+            ensure!(
+                super::runtime::installed(),
+                "Download managed Python in Settings first"
+            );
             ensure!(
                 plugin.spec.dependencies.is_empty() || target.join(".dependencies").is_file(),
                 "Prepare the isolated runtime in Settings first."

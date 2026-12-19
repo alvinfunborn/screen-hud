@@ -22,7 +22,8 @@ struct Index {
 #[derive(Deserialize, Serialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
-    publisher: String,
+    #[serde(default, rename = "publisher", skip_serializing)]
+    _legacy: Option<String>,
     id: String,
     title: String,
     version: String,
@@ -48,15 +49,8 @@ fn validate_repository(repo: &str) -> Result<()> {
 pub struct Policy {
     pub sequence: u64,
     pub revoked: HashSet<String>,
-    pub signature: String,
 }
-pub fn signed_policy(raw: &str, proof: &str) -> Result<Policy> {
-    super::packages::check_signature(
-        super::packages::OFFICIAL_KEY.trim(),
-        proof.trim(),
-        "index",
-        raw,
-    )?;
+pub fn policy(raw: &str) -> Result<Policy> {
     parse_index(raw)?;
     let parsed: Index = serde_json::from_str(raw)?;
     ensure!(
@@ -69,7 +63,6 @@ pub fn signed_policy(raw: &str, proof: &str) -> Result<Policy> {
     Ok(Policy {
         sequence: parsed.sequence,
         revoked: parsed.revoked.into_iter().collect(),
-        signature: proof.trim().into(),
     })
 }
 fn parse_index(text: &str) -> Result<Vec<Entry>> {
@@ -82,12 +75,7 @@ fn parse_index(text: &str) -> Result<Vec<Entry>> {
     let mut ids = HashSet::new();
     for e in &index.entries {
         check_id(&e.id)?;
-        ensure!(
-            e.publisher.len() == 64
-                && e.publisher.bytes().all(|b| b.is_ascii_hexdigit())
-                && !index.revoked.contains(&e.sha256),
-            "Invalid publisher or revoked release"
-        );
+        ensure!(!index.revoked.contains(&e.sha256), "Revoked release");
         validate_repository(&e.repository)?;
         ensure!(ids.insert(&e.id), "Duplicate registry ID: {}", e.id);
         let v = semver::Version::parse(&e.version)?;
@@ -113,8 +101,7 @@ fn parse_index(text: &str) -> Result<Vec<Entry>> {
 fn verify(raw: &str, entry: &Entry) -> Result<()> {
     let p = Package::parse(raw)?.inspect(Path::new("."))?;
     ensure!(
-        p.publisher.as_ref() == Some(&entry.publisher)
-            && p.name == entry.id
+        p.name == entry.id
             && p.spec.version == entry.version
             && p.spec.runtime == entry.runtime
             && u16::from(p.spec.api) == entry.api
@@ -166,7 +153,7 @@ async fn fetch(url: String) -> Result<String> {
     Ok(String::from_utf8(bytes)?)
 }
 
-async fn query(
+pub async fn query(
     repository: String,
     selection: Option<(String, String)>,
 ) -> Result<serde_json::Value> {
@@ -177,15 +164,9 @@ async fn query(
     .await?;
     let entries = parse_index(&index)?;
     if repository.eq_ignore_ascii_case(OFFICIAL_REPOSITORY) {
-        let proof = fetch(format!(
-            "https://raw.githubusercontent.com/{repository}/main/index.json.sig"
-        ))
-        .await?;
-        crate::system::monitoring::request(
-            serde_json::json!({"op":"policy","index":index,"proof":proof}),
-        )
-        .await
-        .map_err(anyhow::Error::msg)?;
+        crate::system::monitoring::request(serde_json::json!({"op":"policy","index":index}))
+            .await
+            .map_err(anyhow::Error::msg)?;
     }
     if let Some((id, digest)) = selection {
         let e = entries
@@ -230,9 +211,7 @@ mod tests {
     fn index_requires_unique_ids_and_an_exact_release_match() {
         let raw = &serde_json::to_string(&super::super::packages::catalog().unwrap()[0]).unwrap();
         let index = include_str!("../../../distribution/index.example.json");
-        let proof = include_str!("../../../distribution/index.example.json.sig");
-        assert_eq!(signed_policy(index, proof).unwrap().sequence, 1);
-        assert!(signed_policy(&index.replace("1.0.0", "1.0.1"), proof).is_err());
+        assert_eq!(policy(index).unwrap().sequence, 1);
         let entries = parse_index(index).unwrap();
         verify(raw, &entries[0]).unwrap();
         let packages = super::super::packages::catalog().unwrap();

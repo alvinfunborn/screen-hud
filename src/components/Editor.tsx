@@ -56,6 +56,11 @@ export function Permissions({ data, c }: { data: Snapshot; c: Instance }) {
             ? tr("Host captures the display and sends only the selected region")
             : tr("No screen pixels requested")}
       </div>
+      {!p.digest && (
+        <div className="warn">
+          {zh ? "本地 Python · 以当前用户权限运行" : "Local Python · full user access"}
+        </div>
+      )}
       {p.api === 0 ? (
         <div className="warn">
           {tr("Legacy · undeclared access. May install packages or send screenshots externally.")}
@@ -158,12 +163,21 @@ export function Editor({
       settings: defaultsFor(p, initial.settings),
     };
   });
-  const active = ["running", "starting"].includes(data.states[c.id]?.state);
+  const active = ["running", "starting", "waiting"].includes(data.states[c.id]?.state);
   const settingsChanged = useRef(
     initial.id !== 0 &&
       (Object.keys(initial.settings).length !== Object.keys(c.settings).length ||
         Object.entries(c.settings).some(([k, v]) => initial.settings[k] !== v)),
   );
+  const [apps, setApps] = useState<string[]>([]);
+  const loadApps = async () => {
+    try {
+      const paths = await invoke<string[]>("host", { request: { op: "applications" } });
+      setApps(paths ?? []);
+    } catch (e) {
+      setPickError(String(e));
+    }
+  };
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState("");
   const [autoAnchor, auto] = useState(!initial.id);
@@ -239,6 +253,41 @@ export function Editor({
               onChange={(e) => change({ name: e.target.value })}
             />
           </label>
+          <details
+            className="binding"
+            open={c.application ? true : undefined}
+            onToggle={(e) => {
+              if (e.currentTarget.open && !apps.length) void loadApps();
+            }}
+          >
+            <summary>
+              {zh ? "前台应用" : "Foreground app"} ·{" "}
+              {c.application?.split(/[\\/]/).pop() || (zh ? "不限" : "Any")}
+            </summary>
+            <div className="setting-row">
+              <select
+                title={c.application}
+                aria-label="Foreground app"
+                value={c.application ?? ""}
+                onChange={(e) => change({ application: e.target.value || undefined })}
+              >
+                <option value="">{zh ? "不限应用" : "Any app"}</option>
+                {[...new Set([...(c.application ? [c.application] : []), ...apps])].map((path) => (
+                  <option key={path} value={path} title={path}>
+                    {path.split(/[\\/]/).pop()} · {path}
+                  </option>
+                ))}
+              </select>
+              <button type="button" onClick={() => void loadApps()}>
+                {zh ? "刷新" : "Refresh"}
+              </button>
+            </div>
+            <p>
+              {zh
+                ? "绑定后，切出时停止实例，返回时自动重启。采集仍按屏幕坐标进行，可能包含遮挡窗口。"
+                : "Stops on focus loss and restarts on return. Capture uses screen coordinates and may include overlapping windows."}
+            </p>
+          </details>
           <div className="fields">
             {p.input !== "none" && (
               <SelectDisplay

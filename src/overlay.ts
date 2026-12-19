@@ -33,11 +33,28 @@ type View = {
   el: HTMLElement;
   frame?: HTMLIFrameElement;
   loaded?: boolean;
+  pageStatus?: string;
+  timer?: number;
   layer: Layer;
   last?: number;
   position?: string;
 };
 const views = new Map<number, View>();
+
+function report(view: View, state: "error" | "frame" | "timeout") {
+  if (view.pageStatus === state || view.pageStatus === "error" || views.get(view.layer.id) !== view)
+    return;
+  view.pageStatus = state;
+  clearTimeout(view.timer);
+  void invoke("page_status", { id: view.layer.id, state }).catch(() => {});
+}
+window.addEventListener("message", (event) => {
+  if (event.data?.type !== "screenhud:page") return;
+  const status = event.data.status;
+  if (status !== "error" && status !== "frame") return;
+  for (const v of views.values())
+    if (v.layer.page && v.frame && event.source === v.frame.contentWindow) report(v, status);
+});
 
 // Legacy pages receive the original object after their own load event. Do not expose the host API.
 const adapter = `<script>
@@ -87,6 +104,11 @@ function draw(view: View) {
   const { layer, el } = view;
   if (view.frame) {
     if (layer.page) {
+      if (layer.hidden) {
+        clearTimeout(view.timer);
+        view.timer = undefined;
+      } else if (!view.timer && !view.pageStatus)
+        view.timer = window.setTimeout(() => report(view, "timeout"), 8000);
       const position = [layer.x, layer.y, layer.hidden].join("/");
       if (view.last !== layer.serial || position !== view.position) deliver(view);
       view.position = position;
@@ -126,6 +148,7 @@ function draw(view: View) {
 function renderLayers(layers: Layer[]) {
   for (const [id, view] of views)
     if (!layers.some((l) => l.id === id)) {
+      clearTimeout(view.timer);
       view.el.remove();
       views.delete(id);
     }

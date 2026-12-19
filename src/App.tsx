@@ -1,4 +1,4 @@
-import { Preferences, exportDiagnostics } from "./components/Preferences";
+import { Preferences, exportDiagnostics, Bindings, Release } from "./components/Preferences";
 import { zh, tr } from "./i18n";
 import PluginCenter from "./components/PluginCenter";
 import { useEffect, useRef, useState } from "react";
@@ -40,6 +40,31 @@ function Modal({
 function App() {
   const sceneRef = useRef<number | undefined>(undefined);
   const [data, setData] = useState<Snapshot>();
+  const [bindings, setBindings] = useState<Bindings>();
+  const [release, setRelease] = useState<Release>();
+  const [syncError, syncFail] = useState("");
+  useEffect(() => {
+    void invoke<Bindings>("shortcuts", { detail: true })
+      .then(setBindings)
+      .catch((e) => report(String(e)));
+  }, []);
+  useEffect(() => {
+    if (!data?.desktop?.updates) return;
+    void invoke<Release>("updates", { download: null })
+      .then(setRelease)
+      .catch(() => syncFail(zh ? "未能检查宿主更新" : "Host update check failed"));
+  }, [data?.desktop?.updates]);
+  useEffect(() => {
+    if (!data?.desktop?.sync) return;
+    const sync = () =>
+      void invoke("registry", { repository: "alvinfunborn/screen-hud-registry", selection: null })
+        .then(() => syncFail(""))
+        .catch(() => syncFail(zh ? "撤回记录同步失败" : "Revocation sync failed"));
+    sync();
+    const timer = setInterval(sync, 21600000);
+    return () => clearInterval(timer);
+  }, [data?.desktop?.sync]);
+  const conflict = bindings?.bindings?.some((key) => key && !bindings.active.includes(key));
   const [panel, open] = useState<Panel>();
   const [selected, select] = useState<string | null>(null);
   const [error, report] = useState("");
@@ -51,16 +76,21 @@ function App() {
   }, [scanNote]);
   const [query, search] = useState("");
   const [sceneName, nameScene] = useState("");
-  const lock = useRef(false);
+  const lock = useRef(0);
+  const [stopping, setStopping] = useState(false);
+  const [writing, setWriting] = useState(false);
   const latest = useRef(0);
   const polling = useRef(false);
   const known = useRef<number | undefined>(undefined);
   const request: Command = async (request) => {
     const write = request.op !== "snapshot";
-    if (lock.current || (!write && polling.current)) return false;
+    const emergency = request.op === "stop_all";
+    if (!emergency && (lock.current || (!write && polling.current))) return false;
+    if (emergency) setStopping(true);
     if (!write) polling.current = true;
     if (write) {
-      lock.current = true;
+      lock.current++;
+      setWriting(true);
       report("");
     }
     const seq = ++latest.current;
@@ -88,8 +118,10 @@ function App() {
       if (seq === latest.current) report(String(e));
       return false;
     } finally {
-      if (write) lock.current = false;
-      else polling.current = false;
+      if (emergency) setStopping(false);
+      if (write) {
+        if (--lock.current === 0) setWriting(false);
+      } else polling.current = false;
     }
   };
   useEffect(() => {
@@ -126,11 +158,19 @@ function App() {
   const selectedKey = d.displays.some((m) => m.key === selected) ? selected : null;
   const visible = rows.filter((c) => !selectedKey || [c.source, c.target].includes(selectedKey));
   const state = (id: number) => d.states[id] ?? { state: "stopped" };
-  const live = (id: number) => ["running", "starting"].includes(state(id).state);
+  const live = (id: number) => ["running", "starting", "waiting"].includes(state(id).state);
   const running = rows.filter((c) => live(c.id));
+  const waiting = running.filter((c) => state(c.id).state === "waiting").length;
   const pending = rows.filter((row) => !live(row.id));
   const ready = pending.filter((row) => !d.blocked?.[row.id]);
+  function preferences(page = "general") {
+    open({ mode: "preferences", title: zh ? "宿主设置" : "Preferences", args: { page } });
+  }
   function repair(row: Instance) {
+    if (d.blocked?.[row.id]?.includes("managed Python")) return preferences("runtime");
+    if (d.blocked?.[row.id]?.includes("revoked"))
+      return open({ mode: "center", title: tr("Plugin library") });
+
     if (d.plugins.some((p) => p.name === row.plugin)) edit(row);
     else open({ mode: "center", title: tr("Restore plugin"), instance: row });
   }
@@ -187,11 +227,12 @@ function App() {
         <h2>
           {tr("Plugins ")}
           <small>{d.plugins.length}</small>
-          {btn(
-            "folder",
-            tr("Open plugins folder"),
-            () => void invoke("open_plugins").catch((e) => report(String(e))),
-          )}
+          {d.desktop?.developer !== false &&
+            btn(
+              "folder",
+              tr("Open plugins folder"),
+              () => void invoke("open_plugins").catch((e) => report(String(e))),
+            )}
           {btn("refresh", tr("Rescan plugins"), () => void request({ op: "scan" }))}
         </h2>
         <button
@@ -275,7 +316,15 @@ function App() {
               <button onClick={() => search("")}>{tr("Clear search")}</button>
             </div>
           )}
-          {!d.plugins.length && <p>{tr("No plugins found. Check your plugins folder and rescan.")}</p>}
+          {!d.plugins.length && (
+            <p>
+              {d.desktop?.developer === false
+                ? zh
+                  ? "从插件库安装图层，或在设置中开启开发目录。"
+                  : "Install a layer from the library or enable development folders in Settings."
+                : tr("No plugins found. Check your plugins folder and rescan.")}
+            </p>
+          )}
         </nav>
         <div className="side-tools">
           <button
@@ -333,15 +382,18 @@ function App() {
             </button>
             <button
               disabled={
-                !running.length &&
-                !d.approved.length &&
-                !rows.some((c) => state(c.id).state === "paused") &&
-                !d.bridge
+                stopping ||
+                (!writing &&
+                  !running.length &&
+                  !d.approved.length &&
+                  !rows.some((c) => state(c.id).state === "paused") &&
+                  !d.bridge)
               }
+              title={zh ? "停止所有实例并关闭 MCP" : "Stop all instances and close MCP"}
               onClick={() => void request({ op: "stop_all" })}
             >
               <Icon name="stop" />
-              {tr("Stop all")}
+              {stopping ? (zh ? "正在停止…" : "Stopping…") : tr("Stop all")}
             </button>
           </div>
         </div>
@@ -372,6 +424,18 @@ function App() {
           </button>
         </h2>
         <div className="instances">
+          {conflict && (
+            <button className="notice warn" onClick={() => preferences()}>
+              {zh ? "快捷键被占用，点此更换" : "Shortcut unavailable · change binding"}
+            </button>
+          )}
+          {(release?.available || syncError) && (
+            <button className="notice" onClick={() => preferences("updates")}>
+              {release?.available
+                ? (zh ? "发现新版本 " : "Update available ") + release.available
+                : syncError}
+            </button>
+          )}
           {d.policyInvalid && (
             <div className="notice warn" role="status">
               {zh
@@ -445,12 +509,26 @@ function App() {
                       ? s.busy
                         ? tr("Working")
                         : tr("Ready")
-                      : tr(s.state)}
+                      : s.state === "waiting"
+                        ? zh
+                          ? "等待前台"
+                          : "Waiting"
+                        : tr(s.state)}
                 </span>
                 <div className="tools">
                   {blocked ? (
                     <button className="run" onClick={() => repair(row)}>
-                      {missing ? tr("Restore") : tr("Fix settings")}
+                      {missing
+                        ? tr("Restore")
+                        : String(blocked).includes("managed Python")
+                          ? zh
+                            ? "准备环境"
+                            : "Runtime"
+                          : String(blocked).includes("revoked")
+                            ? zh
+                              ? "插件库"
+                              : "Library"
+                            : tr("Fix settings")}
                     </button>
                   ) : (
                     <>
@@ -468,7 +546,7 @@ function App() {
                           s.hidden ? "hide" : "show",
                           s.hidden ? tr("Show layer") : tr("Hide layer · input continues"),
                           () => void request({ op: "visibility", id, hidden: !s.hidden }),
-                          !on,
+                          !on || s.state === "waiting",
                         )}
                       {on
                         ? btn("pause", tr("Pause ") + row.name, () => void request({ op: "pause", id }))
@@ -497,10 +575,16 @@ function App() {
         </div>
       </main>
       <footer>
-        <i className={running.length ? "ready" : "off"} />
+        <i className={running.length > waiting ? "ready" : "off"} />
         {d.hiddenAll && <b className="warn">{zh ? "图层已隐藏" : "Layers hidden"}</b>}
-        {running.length}
+        {running.length - waiting}
         {tr(" active")}
+        {waiting > 0 && (
+          <span>
+            {waiting}
+            {zh ? " 等待前台" : " waiting"}
+          </span>
+        )}
         <span>
           {withAccess.length ? withAccess.length + tr(" with pixel access") : tr("No screen input")}
         </span>
@@ -513,6 +597,12 @@ function App() {
           {panel.mode === "preferences" && (
             <Preferences
               data={d}
+              send={request}
+              bindings={bindings}
+              setBindings={setBindings}
+              release={release}
+              setRelease={setRelease}
+              initial={panel.args?.page as string | undefined}
               refresh={() => {
                 open({ ...panel, title: zh ? "宿主设置" : "Preferences" });
               }}
@@ -539,12 +629,22 @@ function App() {
                 <div className="permissions" key={index}>
                   <strong>{i.name}</strong>
                   {i.message}
+                  {i.repair && (
+                    <button
+                      className="warn"
+                      onClick={() => void request({ op: "quarantine", plugin: i.repair })}
+                    >
+                      {zh ? "备份损坏记录并允许重新安装" : "Back up bad record and allow reinstall"}
+                    </button>
+                  )}
                 </div>
               ))}
               <div className="actions">
-                <button onClick={() => void invoke("open_plugins").catch((e) => report(String(e)))}>
-                  {tr("Open plugins folder")}
-                </button>
+                {d.desktop?.developer !== false && (
+                  <button onClick={() => void invoke("open_plugins").catch((e) => report(String(e)))}>
+                    {tr("Open plugins folder")}
+                  </button>
+                )}
                 <button className="primary" onClick={() => void confirm({ op: "scan" })}>
                   {tr("Rescan plugins")}
                 </button>
@@ -749,6 +849,14 @@ function App() {
                   {tr("Display ")}
                   {m.id + 1} · {d.counts[m.key] ?? 0}
                   {tr(" captures")}
+                  {d.telemetry?.[m.key] && (
+                    <small className="capture-stats">
+                      {d.telemetry[m.key].backend} · {d.telemetry[m.key].width} ×{" "}
+                      {d.telemetry[m.key].height} · {zh ? "读取" : "read"} {d.telemetry[m.key].read} ms ·{" "}
+                      {zh ? "裁剪" : "crop"} {d.telemetry[m.key].crop} ms · p95 {d.telemetry[m.key].p95}{" "}
+                      ms
+                    </small>
+                  )}
                 </p>
               ))}
               {rows.map((row) => {
@@ -765,12 +873,27 @@ function App() {
                       {tr(" bytes · ")}
                       {s.latency ?? 0}
                       {tr(" ms worker ·")} {s.endToEnd ?? 0}
-                      {tr(" ms from frame · ")}
+                      {zh ? " ms 至处理完成 · " : " ms request to result · "}
                       {s.skipped ?? 0}
                       {tr(" skipped · ")}
                       {s.stale ?? 0}
                       {tr(" expired")}
                     </div>
+                    {s.pageState && (
+                      <div className={s.pageState === "frame" ? "" : "warn"}>
+                        {s.pageState === "frame"
+                          ? zh
+                            ? "页面已响应首帧，仍可能被其他窗口遮挡"
+                            : "First frame acknowledged · may still be obscured"
+                          : s.pageState === "error"
+                            ? zh
+                              ? "页面脚本出错，请停止后重新启动"
+                              : "Page error · stop and restart the layer"
+                            : zh
+                              ? "尚未收到页面回执，请检查是否被遮挡"
+                              : "No page response · check for occlusion"}
+                      </div>
+                    )}
                     {s.last != null && (
                       <div>
                         {tr("Last success ")}

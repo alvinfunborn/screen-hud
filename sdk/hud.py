@@ -228,6 +228,10 @@ def pack(path, spec, output):
         raise ValueError("Packaging requires API 1 and a stable id in plugin.json")
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", spec["version"]):
         raise ValueError("Use a release version such as 1.0.0")
+    deps = spec["dependencies"]
+    pin = r"[a-zA-Z0-9][a-zA-Z0-9_.-]*==[0-9][a-zA-Z0-9.+_!-]* --hash=sha256:[0-9a-f]{64}"
+    if len(deps) > 128 or any(len(d) >= 320 or not re.fullmatch(pin, d) for d in deps):
+        raise ValueError("Packages require pinned wheel versions and SHA-256 hashes")
     runtime = spec.get("runtime", "python")
     body = {"manifest": spec}
     for key, file, needed in (("html", "screen_hud.html", runtime != "python"),
@@ -270,13 +274,7 @@ def environment(path):
     if spec.get("runtime") == "html" or not spec["api"]:
         raise ValueError("This command is for Python SDK plugins only")
     if path.is_file():
-        if spec.get("dependencies"):
-            raise ValueError("Install this package and use Settings > Prepare to verify its pinned wheels")
-        runtime = target / "container"
-        subprocess.run([sys.executable, "-I", "-S", "-B", Path(__file__).with_name("container_worker.py"),
-                        "ScreenHUD." + digest[:40], runtime, "--prepare", "-"], check=True)
-        print(runtime / "python.exe")
-        return
+        raise ValueError("For packaged plugins, use Screen HUD > Settings > Managed Python > Prepare")
     exe = target / "Scripts" / "python.exe"
     if not target.exists():
         subprocess.run([sys.executable, "-m", "venv", target], check=True)

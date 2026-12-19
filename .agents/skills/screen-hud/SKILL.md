@@ -9,6 +9,8 @@ description: 在 Screen HUD 仓库创建、迁移和离线验证 HTML、Python �
 
 ## 开发插件
 
+宿主默认只加载安装包。调试可信本地目录时，在设置中显式开启开发目录。分发可直接分享 pack 产生的 .hudplugin 文件。打包的 Python 环境由宿主设置管理。
+
 - 先确定需要什么数据、何时触发、输出到哪里。纯计时用 `none`，只需要尺寸用 `geometry`，能用 `region` 时避免整屏。控制台事件可独立运行。
 - 新建前确认目标目录未使用。纯显示优先 `python sdk/hud.py new plugins/Name --runtime html --id studio.example.name`。需要 Python 处理数据再用 HTML 展示时选 `--runtime python-html` 并返回 `page(data)`。设置在 `plugin.json` 的 `settings` 声明，页面用 `ScreenHUD.onUpdate` 读取。保留现有插件的私有数据。不要把凭据写入代码、选项或场景。
 - 兼容的 Python 插件可返回 SDK 的文字、矩形和事件。坐标使用收到的图像像素。返回 `None` 保留，`result()` 清空。相同事件键在有限窗口内会去重。

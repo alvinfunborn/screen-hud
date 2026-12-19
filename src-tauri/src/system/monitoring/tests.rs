@@ -26,6 +26,7 @@ fn m() -> MonitorInfo {
 fn config(p: &Plugin) -> Instance {
     let spec = &p.spec;
     Instance {
+        application: None,
         id: 1,
         name: p.name.clone(),
         plugin: p.name.clone(),
@@ -154,6 +155,7 @@ fn three_batches_three_captures_independent_views() {
             },
         });
         let batch = Batch {
+            fresh: false,
             requests,
             time,
             sequence: time / 100,
@@ -431,12 +433,14 @@ fn page_install_lifecycle_no_worker_or_capture() {
     assert!(h.captures.is_empty() && h.counts.is_empty());
     assert_eq!(s.delivered, 0);
     let serial = s.serial;
-    let policy = json!({"op":"policy","index":include_str!("../../../../distribution/index.example.json"),"proof":include_str!("../../../../distribution/index.example.json.sig")});
+    let policy =
+        json!({"op":"policy","index":include_str!("../../../../distribution/index.example.json")});
     h.command(policy, 0, false).unwrap();
     assert!(h.command(json!({"op":"toggle_layers"}), 0, false).unwrap()["hiddenAll"] == true);
     assert!(!h.sessions[&1].hidden);
     h.command(json!({"op":"toggle_layers"}), 0, false).unwrap();
     std::fs::remove_file(root.join("registry-policy.json")).unwrap();
+    std::fs::remove_file(root.join("registry-checked")).unwrap();
     c.id = 1;
     for invalid in [json!("2"), json!(-1), json!(40), json!(1.5)] {
         c.settings.insert("gap".into(), invalid);
@@ -504,6 +508,7 @@ fn page_install_lifecycle_no_worker_or_capture() {
 }
 
 #[test]
+#[ignore = "requires a verified managed runtime in SCREENHUD_HOME"]
 fn packaged_python_sends_page_data_only_after_start() {
     let mut spec = plugin("Clock").spec;
     spec.id = Some("test.studio.clock".into());
@@ -606,7 +611,8 @@ fn invalid_registry_cache_disables_packages_until_verified_refresh() {
     let catalog = json!({"op":"catalog"});
     assert!(h.policy_invalid);
     assert_eq!(h.command(catalog.clone(), 0, false).unwrap(), json!([]));
-    let policy = json!({"op":"policy","index":include_str!("../../../../distribution/index.example.json"),"proof":include_str!("../../../../distribution/index.example.json.sig")});
+    let policy =
+        json!({"op":"policy","index":include_str!("../../../../distribution/index.example.json")});
     h.command(policy, 0, false).unwrap();
     let mut h = Host::load(scenes).unwrap();
     assert!(!h.policy_invalid);
@@ -619,4 +625,53 @@ fn invalid_registry_cache_disables_packages_until_verified_refresh() {
         .unwrap()
         .iter()
         .any(|entry| entry["digest"] == digest));
+}
+
+#[test]
+fn foreground_loss_releases_worker_and_stop_disarms() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = Host::load(dir.path().join("scenes.json")).unwrap();
+    let mut other = m();
+    other.key = "B".into();
+    other.id = 1;
+    h.refresh(vec![m(), other]);
+    let app = Some(r"C:\Apps\Demo.exe".to_owned());
+    let mut c = config(&plugin("Clock"));
+    c.application = app.clone();
+    h.lib.edit().push(c);
+    h.approved.insert(1);
+    h.start(1, 0).unwrap();
+    assert_eq!(h.status[&1]["state"], "waiting");
+    h.dirty_focus(app.clone(), 100);
+    assert!(h.sessions.is_empty());
+    h.dirty_focus(app.clone(), 300);
+    assert!(h.sessions[&1].worker.is_some());
+    h.refresh(vec![m()]);
+    assert!(h.sessions.contains_key(&1));
+    h.dirty_focus(None, 350);
+    assert!(h.sessions.is_empty() && h.parked.is_empty());
+    assert!(h.armed.contains(&1));
+    h.stop_all();
+    h.dirty_focus(app.clone(), 500);
+    h.dirty_focus(app, 900);
+    assert!(h.sessions.is_empty() && h.armed.is_empty());
+}
+
+#[test]
+fn damaged_package_is_preserved_for_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pkg-org.test.broken.json");
+    std::fs::write(&path, b"{broken").unwrap();
+    assert!(plugin::packages::quarantine(dir.path(), "../broken").is_err());
+    plugin::packages::quarantine(dir.path(), "org.test.broken").unwrap();
+    assert!(!path.exists());
+    let backup = dir
+        .path()
+        .read_dir()
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(std::fs::read(backup).unwrap(), b"{broken");
 }

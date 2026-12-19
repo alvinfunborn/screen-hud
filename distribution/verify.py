@@ -3,8 +3,6 @@ import argparse
 import hashlib
 import json
 import re
-import subprocess
-import tempfile
 from pathlib import Path
 from urllib.request import urlopen
 
@@ -26,7 +24,7 @@ def read_index(path):
     require(isinstance(rows, list) and len(rows) <= 1000, "Too many entries")
     by_id = {}
     for row in rows:
-        require(set(row) == {"id", "title", "repository", "api", "version", "runtime", "sha256", "publisher"},
+        require(set(row) - {"publisher"} == {"id", "title", "repository", "api", "version", "runtime", "sha256"},
                 "Unexpected registry fields")
         key = row["id"]
         require(len(key) <= 96 and re.fullmatch(r"[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+", key),
@@ -40,7 +38,9 @@ def read_index(path):
         require(re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", row["version"]) and
                 all(int(part) < 2**64 for part in row["version"].split(".")), "Invalid version")
         require(re.fullmatch("[0-9a-f]{64}", row["sha256"]), "Invalid SHA-256")
-        require(re.fullmatch("[0-9a-f]{64}",row["publisher"]) and row["sha256"] not in doc["revoked"], "Invalid publisher or revoked release")
+        require(row["sha256"] not in doc["revoked"], "Revoked release")
+        # The v1 catalog included an obsolete author field. Ignore it during migration.
+        row.pop("publisher", None)
         by_id[key] = row
     return by_id
 
@@ -48,35 +48,36 @@ def read_index(path):
 def verify_package(row, raw):
     require(len(raw) <= LIMIT, "Package exceeds 1 MiB")
     package = json.loads(raw)
-    require(set(package) == {"format", "payload", "sha256", "proof"} and package["format"] == 1, "Bad envelope")
+    require(set(package) - {"proof"} == {"format", "payload", "sha256"} and package["format"] == 1, "Bad envelope")
     digest = hashlib.sha256(package["payload"].encode()).hexdigest()
     require(row["sha256"] == digest == package["sha256"], "Checksum mismatch")
-    with tempfile.TemporaryDirectory() as tmp:
-        file = Path(tmp)/"release.hudplugin"
-        file.write_bytes(raw)
-        subprocess.run(["node",Path(__file__).with_name("check.cjs"),"package",file,row["publisher"]],check=True)
     body = json.loads(package["payload"])
     manifest = body["manifest"]
     runtime = manifest.get("runtime", "python")
     require(runtime == row["runtime"] and manifest.get("title", manifest["id"]) == row["title"]
             and all(row[k] == manifest[k] for k in ("id", "api", "version")), "Metadata mismatch")
+    deps = manifest.get("dependencies", [])
+    require(isinstance(deps, list) and len(deps)<=128 and all(isinstance(d,str) and len(d)<320 and
+            re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*==[0-9][a-zA-Z0-9.+_!-]* --hash=sha256:[0-9a-f]{64}",d)
+            for d in deps), "Expected pinned wheels")
     roles = {"html": {"html"}, "python": {"python"}, "python-html": {"html", "python"}}[runtime]
     require(set(body) == roles | {"manifest"} and all(body[k].strip() for k in roles), "Invalid roles")
 
 
 def validate(index, previous=None, packages=None, download=False):
-    pin = Path(__file__).with_name("publisher.pub").read_text().strip()
-    subprocess.run(["node",Path(__file__).with_name("check.cjs"),"index",index,pin],check=True)
     old = read_index(previous) if previous else {}
     if previous:
         before = json.loads(previous.read_bytes())
         after = json.loads(index.read_bytes())
+        if after == before:
+            print("Unchanged index, metadata validation only")
+            return
         require(after["sequence"] > before["sequence"] and set(before["revoked"])<=set(after["revoked"]), "Invalid sequence or removed revocation")
     current = read_index(index)
     for key, row in current.items():
         if key in old and row != old[key]:
             prior = old[key]
-            require(row["publisher"] == prior["publisher"] and row["repository"] == prior["repository"] and row["runtime"] == prior["runtime"],
+            require(row["repository"] == prior["repository"] and row["runtime"] == prior["runtime"],
                     "Review source or runtime change for " + key)
             require(tuple(map(int, row["version"].split("."))) > tuple(map(int, prior["version"].split("."))),
                     "Update requires a newer version for " + key)

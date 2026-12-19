@@ -98,3 +98,36 @@ pub fn run() {
         }
     });
 }
+
+pub fn capture_indicator(active: bool) {
+    if let Ok(win) = AppState::get_main_window() {
+        if let Some(tray) = win.app_handle().tray_by_id("screenhud") {
+            if let Ok(icon) =
+                tauri::image::Image::from_bytes(include_bytes!("../../icons/icon.ico"))
+            {
+                let (w, h) = (icon.width(), icon.height());
+                let mut rgba = icon.rgba().to_vec();
+                if active {
+                    for (i, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+                        let dx = (i as u32 % w) as f32 / w as f32 - 0.72;
+                        let dy = (i as u32 / w) as f32 / h as f32 - 0.72;
+                        let r = dx * dx + dy * dy;
+                        if r < 0.075 {
+                            pixel.copy_from_slice(if r < 0.046 {
+                                &[245, 64, 45, 255]
+                            } else {
+                                &[255, 255, 255, 255]
+                            });
+                        }
+                    }
+                }
+                let _ = tray.set_icon(Some(tauri::image::Image::new_owned(rgba, w, h)));
+            }
+            let _ = tray.set_tooltip(Some(if active {
+                "Screen HUD • 屏幕输入已启用 / Screen input active"
+            } else {
+                "Screen HUD"
+            }));
+        }
+    }
+}

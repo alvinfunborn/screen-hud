@@ -1,42 +1,76 @@
 import { useEffect, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { Snapshot, Plugin } from "../host";
+import { Snapshot, Command } from "../host";
 import { zh, language, tr } from "../i18n";
 
 const keys = [
-  ["Ctrl+Alt+H", "Show or hide all layers", "显示或隐藏所有图层"],
-  ["Ctrl+Alt+N", "Next scene · stops current inputs", "下一场景 · 停止当前输入"],
-  ["Ctrl+Alt+X", "Stop all inputs and layers", "停止所有输入和图层"],
+  ["Ctrl+Alt+H", "Show or hide layers", "显示或隐藏图层"],
+  ["Ctrl+Alt+N", "Next scene", "下一场景"],
+  ["Ctrl+Alt+X", "Stop all and close MCP", "全部停止并关闭 MCP"],
 ];
-type Info = { python?: string; uv: boolean };
-export function Preferences({ data, refresh }: { data: Snapshot; refresh: () => void }) {
-  const [shortcuts, setKeys] = useState<string[]>([]);
+export type Bindings = { bindings: (string | null)[]; active: string[] };
+type Info = {
+  python?: string;
+  version?: string;
+  bytes?: number;
+  envs?: { digest: string; bytes: number; ready: boolean }[];
+};
+export type Release = { current: string; available?: string; downloaded?: boolean };
+const size = (bytes = 0) => (bytes / 1048576).toFixed(1) + " MiB";
+export function Preferences({
+  data,
+  refresh,
+  send,
+  initial,
+  bindings,
+  setBindings,
+  release,
+  setRelease,
+}: {
+  data: Snapshot;
+  refresh: () => void;
+  send: Command;
+  initial?: string;
+  bindings?: Bindings;
+  setBindings: (v: Bindings) => void;
+  release?: Release;
+  setRelease: (v: Release) => void;
+}) {
+  const [page, tab] = useState(initial || "general");
   const [env, setEnv] = useState<Info>();
   const [message, report] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
+  const [confirm, ask] = useState("");
   const packages = data.plugins.filter((p) => p.runtime !== "html" && p.digest);
-  const update = async (key?: string, enabled?: boolean) => {
+  const desktop = data.desktop ?? {
+    developer: false,
+    budget: "balanced",
+    exclude: true,
+    updates: false,
+    sync: false,
+  };
+  const change = async (patch: Partial<typeof desktop>) => {
+    if (await send({ op: "desktop", desktop: { ...desktop, ...patch } })) ask("");
+  };
+  const hints = bindings?.bindings ?? [];
+  const update = async (slot: number, key: string, enabled: boolean) => {
     fail("");
     try {
-      setKeys((await invoke<string[]>("shortcuts", { key, enabled })) ?? []);
+      setBindings(await invoke<Bindings>("shortcuts", { key, enabled, slot, detail: true }));
     } catch (e) {
-      fail(String(e));
+      fail(zh ? "快捷键被占用，请选择其他组合。 " + String(e) : String(e));
     }
   };
-  const run = async (action: string, p?: Plugin) => {
+  const run = async (action: string, info?: string[]) => {
     setBusy(true);
     fail("");
     report("");
     try {
       const progress = new Channel<string>();
       progress.onmessage = report;
-      const result = await invoke<Info>("runtime", {
-        action,
-        info: p ? [p.name, p.digest] : null,
-        progress,
-      });
-      setEnv(result);
+      setEnv(await invoke<Info>("runtime", { action, info: info ?? null, progress }));
+      if (action !== "check") await send({ op: "snapshot" });
     } catch (e) {
       fail(String(e));
       report("");
@@ -45,81 +79,305 @@ export function Preferences({ data, refresh }: { data: Snapshot; refresh: () => 
     }
   };
   useEffect(() => {
-    void update();
     void run("check");
   }, []);
+  const check = async (download?: string) => {
+    setBusy(true);
+    fail("");
+    try {
+      setRelease(await invoke<Release>("updates", { download: download ?? null }));
+    } catch (e) {
+      fail(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const toggle = (field: "exclude" | "developer" | "updates" | "sync", label: string) => (
+    <div>
+      <label className="setting-row">
+        <input
+          type="checkbox"
+          checked={desktop[field]}
+          onChange={() =>
+            field === "exclude" || field === "developer"
+              ? ask(field)
+              : void change({ [field]: !desktop[field] })
+          }
+        />
+        <span>{label}</span>
+      </label>
+      {confirm === field && (
+        <div className="permissions">
+          <p>
+            {zh
+              ? "更改此项会停止当前场景并关闭 MCP。"
+              : "This stops the current scene and turns off MCP."}
+          </p>
+          {field === "developer" && !desktop.developer && (
+            <p className="warn">
+              {zh
+                ? "本地 Python 和旧版插件可以使用你的账户访问文件与网络。"
+                : "Local and legacy Python runs with your file and network access."}
+            </p>
+          )}
+          <div className="actions">
+            <button onClick={() => ask("")}>{zh ? "取消" : "Cancel"}</button>
+            <button className="primary" onClick={() => void change({ [field]: !desktop[field] })}>
+              {zh ? "确认更改" : "Confirm change"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
   return (
     <div className="preferences">
-      <label className="setting-row">
-        <strong>{zh ? "界面语言" : "Language"}</strong>
-        <select
-          aria-label="Language"
-          value={zh ? "zh" : "en"}
-          onChange={(e) => {
-            language(e.target.value);
-            refresh();
-          }}
-        >
-          <option value="zh">简体中文</option>
-          <option value="en">English</option>
-        </select>
-      </label>
-      <h3>{zh ? "全局快捷键" : "Global shortcuts"}</h3>
-      {keys.map(([key, en, cn]) => (
-        <label className="setting-row" key={key}>
-          <input
-            type="checkbox"
-            checked={shortcuts.includes(key)}
-            onChange={(e) => void update(key, e.target.checked)}
-          />
-          <span>{zh ? cn : en}</span>
-          <kbd>{key}</kbd>
-        </label>
-      ))}
-      <p>
-        {zh
-          ? "隐藏时输入继续运行。切换场景后，请在主窗口确认启动。"
-          : "Hiding keeps inputs active. Review the next scene before starting it."}
-      </p>
-      <h3>{zh ? "运行环境" : "Runtime"}</h3>
-      <div className="setting-row">
-        <strong>Python · {env?.python ?? (env ? (zh ? "未找到" : "Not detected") : "…")}</strong>
-        <button disabled={busy} onClick={() => void run("check")}>
-          {zh ? "重新检测" : "Check again"}
-        </button>
-      </div>
-      {env && !env.python && env.uv && (
-        <button className="primary" disabled={busy} onClick={() => void run("download")}>
-          {zh ? "通过 uv 下载 Python 3.12" : "Download Python 3.12 via uv"}
-        </button>
-      )}
-      {env && !env.python && !env.uv && (
-        <p>
-          {zh
-            ? "需要 Python 时，请安装 Python 3 或 uv 后重新检测。"
-            : "Install Python 3 or uv and check again."}
-        </p>
-      )}
-      <p>
-        {zh
-          ? "HTML 图层无需 Python。安装包的 Python 进程在 Windows AppContainer 中运行，不授予网络能力。开发目录和旧版插件仍以当前用户权限运行。"
-          : "HTML needs no Python. Packaged Python runs in Windows AppContainer without network capabilities. Local folders and legacy code retain user access."}
-      </p>
-      {packages.map((p) => (
-        <div className="setting-row" key={p.name}>
-          <div>
-            {p.title || p.name} <small>{p.version}</small>
-            <p>{p.dependencies.join(", ") || (zh ? "仅标准库" : "Standard library")}</p>
-          </div>
+      <div className="pref-tabs">
+        {[
+          ["general", "通用", "General"],
+          ["privacy", "采集与隐私", "Capture"],
+          ["runtime", "运行环境", "Runtime"],
+          ["updates", "更新", "Updates"],
+        ].map(([id, cn, en]) => (
           <button
-            disabled={busy || !env?.python || data.revoked?.includes(p.digest!)}
-            onClick={() => void run("prepare", p)}
+            key={id}
+            aria-pressed={page === id}
+            onClick={() => {
+              tab(id);
+              ask("");
+              fail("");
+            }}
           >
-            {zh ? "准备环境" : "Prepare"}
+            {zh ? cn : en}
           </button>
-        </div>
-      ))}
-      {message && <p role="status">{tr(message)}</p>}
+        ))}
+      </div>
+      {page === "general" && (
+        <>
+          <label className="setting-row">
+            <strong>{zh ? "界面语言" : "Language"}</strong>
+            <select
+              aria-label="Language"
+              value={zh ? "zh" : "en"}
+              onChange={(e) => {
+                language(e.target.value);
+                refresh();
+              }}
+            >
+              <option value="zh">简体中文</option>
+              <option value="en">English</option>
+            </select>
+          </label>
+          <h3>{zh ? "全局快捷键" : "Global shortcuts"}</h3>
+          {keys.map(([def, en, cn], slot) => {
+            const key = hints[slot] || def;
+            const conflict = hints[slot] && !bindings?.active.includes(key);
+            return (
+              <div key={slot}>
+                <div className="setting-row">
+                  <input
+                    type="checkbox"
+                    aria-label={zh ? cn : en}
+                    checked={!!hints[slot]}
+                    onChange={(e) => void update(slot, key, e.target.checked)}
+                  />
+                  <span>{zh ? cn : en}</span>
+                  <select
+                    aria-label={en + " binding"}
+                    value={key}
+                    onChange={(e) => void update(slot, e.target.value, true)}
+                  >
+                    {["Ctrl+Alt+", "Ctrl+Shift+", "Alt+Shift+"].map((prefix) => (
+                      <optgroup label={prefix} key={prefix}>
+                        {Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (l) => (
+                          <option key={l}>{prefix + l}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </div>
+                {conflict && (
+                  <small className="warn">
+                    {zh ? "注册失败，请换一个组合。" : "Unavailable. Choose another combination."}
+                  </small>
+                )}
+              </div>
+            );
+          })}
+          <p>
+            {zh
+              ? "隐藏后采集仍会继续。需要保护屏幕内容时，请使用全部停止。"
+              : "Hiding keeps inputs running. Use Stop all to end capture."}
+          </p>
+          <h3>{zh ? "开发者" : "Developer"}</h3>
+          {toggle(
+            "developer",
+            zh ? "加载本地开发目录和旧版插件" : "Enable local development folders and legacy plugins",
+          )}
+          <p>
+            {zh ? "默认仅加载从插件库或文件安装的包。" : "Only managed packages are loaded by default."}
+          </p>
+          <small>Python · {env?.python ?? (zh ? "可按需安装" : "Optional")}</small>
+        </>
+      )}
+      {page === "privacy" && (
+        <>
+          <label className="setting-row">
+            <strong>{zh ? "采集性能" : "Capture budget"}</strong>
+            <select
+              aria-label="Capture budget"
+              value={desktop.budget}
+              onChange={(e) => void change({ budget: e.target.value })}
+            >
+              <option value="eco">{zh ? "节能" : "Eco"} · 10 Hz</option>
+              <option value="balanced">{zh ? "均衡" : "Balanced"} · 30 Hz</option>
+              <option value="fast">{zh ? "高速" : "Fast"} · 120 Hz</option>
+            </select>
+          </label>
+          <p>
+            {zh
+              ? "限制每个连续采集实例的最高频率。实际频率取决于硬件和插件处理时间。"
+              : "Per continuous input. Actual frequency depends on hardware and processing time."}
+          </p>
+          <h3>{zh ? "录屏与共享" : "Recording and sharing"}</h3>
+          {toggle(
+            "exclude",
+            zh ? "请求 Windows 在录屏时排除 HUD" : "Ask Windows to exclude HUD windows from capture",
+          )}
+          <p>
+            {zh
+              ? "部分录制软件会忽略这个请求。不要依赖 HUD 遮挡来保护共享画面。关闭后可能重复采集图层。"
+              : "Capture software may ignore this setting. Verify the receiver’s view. Including layers can create visual feedback."}
+          </p>
+          <h3>{zh ? "前台应用" : "Foreground app"}</h3>
+          <p>
+            {zh
+              ? "在实例设置中绑定应用，切出时会停止该实例，返回时重新启动。采集区域始终使用屏幕坐标。"
+              : "Bind an app in instance settings to stop on focus loss and restart on return. Regions use screen coordinates."}
+          </p>
+          {data.displays.map((m) => {
+            const t = data.telemetry?.[m.key];
+            return (
+              <p key={m.key}>
+                {m.width} × {m.height} · {Math.round(m.scale_factor * 100)}% ·{" "}
+                {t?.backend ?? (zh ? "暂无采样" : "No samples")}
+              </p>
+            );
+          })}
+        </>
+      )}
+      {page === "runtime" && (
+        <>
+          <div className="setting-row">
+            <strong>Python · {env?.python ?? (zh ? "未安装" : "Not installed")}</strong>
+            <button disabled={busy} onClick={() => void run("check")}>
+              {zh ? "重新检测" : "Refresh"}
+            </button>
+          </div>
+          <p>
+            {zh
+              ? "HTML 图层无需 Python。所有安装包共享独立的解释器，按包隔离依赖。Windows AppContainer 不授予网络能力。"
+              : "HTML requires no Python. Packages share a dedicated interpreter with isolated dependencies. AppContainer has no network capabilities."}
+          </p>
+          <div className="setting-row">
+            <span>{size(env?.bytes)}</span>
+            <button disabled={busy} onClick={() => void run("download")}>
+              {env?.python
+                ? zh
+                  ? "修复解释器"
+                  : "Repair interpreter"
+                : (zh ? "下载 Python " : "Download Python ") + (env?.version ?? "")}
+            </button>
+          </div>
+          {packages.map((p) => (
+            <div className="setting-row" key={p.name}>
+              <div>
+                {p.title || p.name} <small>{p.version}</small>
+                <p>{p.dependencies.join(", ") || (zh ? "仅标准库" : "Standard library")}</p>
+              </div>
+              <button
+                disabled={busy || !env?.python || data.revoked?.includes(p.digest!)}
+                onClick={() => void run("prepare", [p.name, p.digest!])}
+              >
+                {zh ? "准备环境" : "Prepare"}
+              </button>
+            </div>
+          ))}
+          {!!env?.envs?.length && <h3>{zh ? "可清理的环境" : "Package environments"}</h3>}
+          {env?.envs?.map((e) => (
+            <div className="setting-row" key={e.digest}>
+              <span>
+                {packages.find((p) => p.digest === e.digest)?.name || e.digest.slice(0, 12)} ·{" "}
+                {size(e.bytes)} ·{" "}
+                {e.ready ? (zh ? "容器就绪" : "Container ready") : zh ? "需重新准备" : "Prepare again"}
+              </span>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  if (confirm === e.digest) {
+                    ask("");
+                    void run("remove", ["", e.digest]);
+                  } else ask(e.digest);
+                }}
+              >
+                {confirm === e.digest
+                  ? zh
+                    ? "确认删除环境和容器数据"
+                    : "Delete environment and container data?"
+                  : zh
+                    ? "清理"
+                    : "Remove"}
+              </button>
+            </div>
+          ))}
+          {message && <p role="status">{tr(message)}</p>}
+        </>
+      )}
+      {page === "updates" && (
+        <>
+          <div className="setting-row">
+            <strong>Screen HUD {release?.current ?? "0.2.0"}</strong>
+            <button disabled={busy} onClick={() => void check()}>
+              {zh ? "检查更新" : "Check for updates"}
+            </button>
+          </div>
+          {release?.available ? (
+            <button className="primary" disabled={busy} onClick={() => void check(release.available)}>
+              {zh ? "下载安装包 " : "Download installer "}
+              {release.available}
+            </button>
+          ) : (
+            release && <p>{zh ? "暂无更新。" : "Up to date."}</p>
+          )}
+          {release?.downloaded && (
+            <p>
+              {zh
+                ? "校验完成。退出宿主后，在打开的文件夹里运行安装程序。"
+                : "Verified. Quit the host and run the installer from the opened folder."}
+            </p>
+          )}
+          {toggle("updates", zh ? "启动时检查宿主更新" : "Check for host updates on startup")}
+          <h3>{zh ? "插件目录" : "Plugin catalog"}</h3>
+          {toggle(
+            "sync",
+            zh
+              ? "启动时和每 6 小时同步公共目录撤回记录"
+              : "Refresh public revocations at startup and every six hours",
+          )}
+          <p>
+            {data.lastSync
+              ? new Date(data.lastSync * 1000).toLocaleString()
+              : zh
+                ? "尚未同步"
+                : "Never synced"}
+          </p>
+          <p>
+            {zh
+              ? "联网检查使用 GitHub。插件和宿主均不会自动执行下载的文件。"
+              : "Checks use GitHub. Downloaded files never run automatically."}
+          </p>
+        </>
+      )}
       {error && (
         <p className="warn" role="status">
           {tr(error)}
@@ -131,6 +389,10 @@ export function Preferences({ data, refresh }: { data: Snapshot; refresh: () => 
 
 export function exportDiagnostics(d: Snapshot) {
   const data = {
+    version: "0.2.0",
+    capture: Object.values(d.telemetry ?? {}),
+    performance: d.desktop?.budget,
+    webview: navigator.userAgent.match(/Edg\/[0-9.]+/)?.[0],
     displays: d.displays.map((m) => [m.width, m.height, m.scale_factor, d.counts[m.key] ?? 0]),
     instances: d.library.scenes[d.library.active].instances.map((c) => {
       const s = d.states[c.id] ?? { state: "stopped" };
@@ -140,6 +402,7 @@ export function exportDiagnostics(d: Snapshot) {
         state: s.state,
         inputs: s.delivered,
         bytes: s.bytes,
+        pageState: s.pageState,
         latency: s.latency,
         endToEnd: s.endToEnd,
         stale: s.stale,

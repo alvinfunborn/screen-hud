@@ -106,8 +106,6 @@ export default function PluginCenter({
       throw Error(
         tr("An active development folder uses this ID. Move it out of plugins and rescan first."),
       );
-    if (old?.publisher && old.publisher !== plugin.publisher)
-      throw Error(zh ? "此更新的发布者与已安装版本不匹配。" : "Publisher mismatch. Update refused.");
     if (old?.version === plugin.version)
       throw Error(
         tr("Version ") +
@@ -213,20 +211,6 @@ export default function PluginCenter({
                 {tr("Dependencies · ")}
                 {p.dependencies.join(", ") || (zh ? "未声明" : "none declared")}
               </div>
-              <div className={p.official ? "running" : "warn"}>
-                {p.official
-                  ? zh
-                    ? "官方签名已验证"
-                    : "Official signature verified"
-                  : p.publisher
-                    ? zh
-                      ? "已签名，请核对公钥"
-                      : "Signed · check public key"
-                    : zh
-                      ? "未签名"
-                      : "Unsigned"}
-              </div>
-              {p.publisher && <small>Ed25519 · {p.publisher}</small>}
               <small>SHA-256 · {p.digest}</small>
             </>
           )}

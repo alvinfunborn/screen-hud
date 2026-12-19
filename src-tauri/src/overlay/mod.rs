@@ -19,7 +19,7 @@ pub struct Surface {
 
 impl Surface {
     #[cfg(not(test))]
-    pub fn open(display: &MonitorInfo, label: &str) -> Result<Self> {
+    pub fn open(display: &MonitorInfo, label: &str, exclude: bool) -> Result<Self> {
         let handle = AppState::get_main_window().map_err(|e| anyhow::anyhow!("{}", e))?;
         let window =
             WebviewWindowBuilder::new(&handle, label, WebviewUrl::App("overlay.html".into()))
@@ -40,7 +40,7 @@ impl Surface {
                 display.height as u32,
             ))?;
             window.set_ignore_cursor_events(true)?;
-            if let Err(e) = window.set_content_protected(true) {
+            if let Err(e) = window.set_content_protected(exclude) {
                 log::warn!("Overlay capture exclusion unavailable: {}", e)
             }
             Ok(())
@@ -75,7 +75,8 @@ impl Surface {
 }
 #[cfg(test)]
 impl Surface {
-    pub fn open(display: &MonitorInfo, label: &str) -> Result<Self> {
+    pub fn open(display: &MonitorInfo, label: &str, exclude: bool) -> Result<Self> {
+        let _ = exclude;
         anyhow::ensure!(display.width > 0, "Surface creation failed");
         Ok(Self {
             label: label.into(),

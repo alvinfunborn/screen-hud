@@ -26,9 +26,11 @@ pub async fn host(window: tauri::WebviewWindow, request: Value) -> Result<Value,
         Some(
             "policy"
                 | "runtime_check"
+                | "runtime_done"
                 | "begin_anchor"
                 | "anchor"
                 | "end_anchor"
+                | "page_status"
                 | "ready"
                 | "shutdown"
         )
@@ -44,6 +46,20 @@ pub async fn overlay_ready(window: tauri::WebviewWindow) -> Result<(), String> {
         return Err("Overlay window required".into());
     }
     monitoring::request(json!({"op":"ready","label":window.label()}))
+        .await
+        .map(|_| ())
+}
+
+#[tauri::command]
+pub async fn page_status(
+    window: tauri::WebviewWindow,
+    id: u64,
+    state: String,
+) -> Result<(), String> {
+    if !window.label().starts_with("surface-") {
+        return Err("Overlay window required".into());
+    }
+    monitoring::request(json!({"op":"page_status","label":window.label(),"id":id,"state":state}))
         .await
         .map(|_| ())
 }

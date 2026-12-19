@@ -8,7 +8,7 @@ Windows 桌面增强工具。把需要的插件添加到场景，每个实例独
 
 ## 第一次运行
 
-使用 Windows 10/11 和 WebView2。纯 HTML 插件无需安装 Python。运行 Python 插件和 SDK 命令时推荐 Python 3.12，标准库示例也在 3.13 上验证过。可执行文件旁放置 `plugins/` 和可选的 `config.toml`。便携包解压后运行 `screen-hud.exe`。也可查看 [Releases](https://github.com/alvinfunborn/screen-hud/releases)，旧版本的界面和插件协议可能不同。
+使用 Windows 10/11 x64 和 WebView2。便携包解压后运行 `screen-hud.exe`，也可以使用当前用户安装包。HTML 插件无需 Python。打包的 Python 插件可按需在设置里下载托管解释器。默认不加载开发目录。[桌面使用指南](docs/windows.md) · [历史版本](https://github.com/alvinfunborn/screen-hud/releases)
 
 **第一次试用**　打开 **发现与安装 → Custom crosshair → 查看详情 → 安装 → 添加到场景**。拖动滑杆、调色或关闭阴影，预览会随之变化。点 **添加并启动** 显示到桌面。实例右侧滑杆按钮可重新打开设置，**保存并应用** 应用修改。关闭对话框会放弃本次编辑。
 
@@ -18,14 +18,14 @@ Windows 桌面增强工具。把需要的插件添加到场景，每个实例独
 
 **开发插件**　使用 `python sdk/hud.py new plugins/Badge --runtime html --id studio.example.badge` 生成可运行的 HTML 和设置清单。通过 `python sdk/hud.py pack plugins/Badge` 生成可分享的文件。详见 [SDK](docs/sdk.md)。
 
-在 **发现与安装 → GitHub → 连接** 获取[官方签名索引](https://github.com/alvinfunborn/screen-hud-registry)和撤回记录。选择 **下载并检查** 可查看发布者和版本，然后决定是否安装。也可从[发布仓](https://github.com/alvinfunborn/screen-hud-plugins/releases)下载文件。详见[宿主评审和三仓状态](docs/host-review.md)。
+在 **发现与安装 → GitHub → 连接** 获取[公共索引](https://github.com/alvinfunborn/screen-hud-registry)和撤回记录。选择 **下载并检查** 可查看发布仓库和版本，然后决定是否安装。也可从[发布仓](https://github.com/alvinfunborn/screen-hud-plugins/releases)下载文件。详见[宿主评审和三仓状态](docs/host-review.md)。
 
 ## 更多桌面操作
 
 左下角 **设置** 可切换中英文并按需启用快捷键。`Ctrl+Alt+H` 隐藏或显示全部图层，`Ctrl+Alt+N` 切换到下一场景并停止当前输入，`Ctrl+Alt+X` 全部停止。选中运行中图层左侧的定位按钮，点 **在桌面上移动**，拖动到目标位置后松开。右键或 Esc 可取消。**活动与诊断** 支持导出不含图像、事件内容、实例名和设置的计数报告。
 
-1. 从左侧选 **Clock**，选择目标显示器与位置，点击 **添加并启动**。这里不需要截图。再次添加时，名称会自动编号，无输入的 Python 图层会优先选用空闲锚点。已有场景的位置保持不变。
-2. 添加 **InspectPoint**，选择来源屏幕，点 **Select on screen** 在实际桌面上拖选或单击取一个像素。可右键或点击 **Cancel** 取消。也可在示意图拖选或填写物理坐标。检查读取和输出位置，启动后点击 **Run once** 查看中心点颜色。框选本身和手动模式空闲时均不采集。
+1. 选择已安装的图层，指定输出屏幕，再点 **添加并启动**。绑定前台程序后，切走会停止该实例，切回会重新启动。同一程序的其他窗口也会触发。
+2. 屏幕输入尽量只选需要的区域。选区使用桌面坐标，可能包含遮挡窗口。托盘红点表示屏幕输入已启用。全部停止也会关闭 MCP。
 3. 点击显示器过滤关联实例。点实例右侧的 **…** 复制、编辑、移动图层或删除。**Position layer** 可拖动锚点，Esc 放弃修改。列表上方的图层显示在前。
 4. 隐藏只改变可见性。暂停撤销输入并清屏，空闲实例可以保留进程。停止释放实例并撤销授权。**Stop all** 停止当前场景，保留设置。
 5. 顶部场景菜单可创建、改名和删除场景。切换场景会停止上一组实例。**Start scene** 审核后启动当前场景。布局变化会暂停受影响的实例，检查位置后重新绑定。
@@ -46,7 +46,7 @@ Windows 桌面增强工具。把需要的插件添加到场景，每个实例独
 | [FaceMask](plugins/FaceMask/README_zh.md) | 使用 OpenCV 4.x 检测并遮罩人脸。已有 OpenCV 5 的环境请另选安装了 `opencv-python-headless>=4.8,<5`、NumPy 和 Pillow 的解释器 |
 | [FaceRecognition](plugins/FaceRecognition/README_zh.md) | 基于 InsightFace 的识别和跟踪，依赖模型和本地人脸库 |
 
-只运行可信插件。发现插件时只读文件，启动时才导入 Python。安装包中的 Python 进程运行在 Windows AppContainer 中，不授予网络能力。本地开发目录和旧版 Python 仍可访问当前用户的文件和网络。权限声明由插件作者提供。旧插件可能安装依赖或向远端发送画面。宿主先采集整屏，再向选区插件交付裁剪结果。桌面图层默认尝试从捕获中排除，本机可见的遮罩不保证出现在录屏和共享画面中。
+只运行可信插件。发现插件时只读文件，启动时才导入 Python。安装包中的 Python 进程运行在 Windows AppContainer 中，不授予网络能力。本地开发目录和旧版 Python 仍可访问当前用户的文件和网络。权限声明由插件作者提供。旧插件可能安装依赖或向远端发送画面。宿主合并同屏读取区域，再为每个订阅者裁剪。桌面图层默认尝试从捕获中排除，本机可见的遮罩不保证出现在录屏和共享画面中。
 
 MCP 默认关闭。启用后同一用户下的本地程序可读取状态与事件、控制已批准的实例、显示短时标注。[接入方法和权限](docs/sdk.md#mcp-接入)
 
@@ -59,7 +59,7 @@ npm ci
 npm run tauri dev
 ```
 
-默认用 PATH 上的 `python`。可在启动应用前指定 `$env:SCREENHUD_PYTHON = "C:\path\to\python.exe"`。在 **设置** 中检查运行环境。如果没有 Python 且已安装 uv，可以主动下载 Python 3.12。新插件用 `python sdk/hud.py new plugins/MyPlugin` 创建。[插件协议、离线回放与旧版兼容](docs/sdk.md)
+在设置中开启开发目录后，本地插件使用插件自有虚拟环境或开发机 Python，可通过 `SCREENHUD_PYTHON` 指定解释器。已安装的包使用独立的 CPython 3.13.13 x64 和按包隔离的依赖。[插件协议、离线回放与旧版兼容](docs/sdk.md)
 
 ```powershell
 npm run test:ui
@@ -76,7 +76,7 @@ cargo build --manifest-path src-tauri/Cargo.toml --locked
 python tests/native_smoke.py
 ```
 
-执行 `python sdk/portable.py` 生成便携包，包内只包含指定的插件文件和示例配置。发布版位于 `src-tauri/target/release/screen-hud.exe`，分发时携带所选插件目录。请勿打包个人的模型缓存、照片、环境密钥或开发用配置。
+执行 `npm run tauri build` 生成当前用户安装包，再用 `python sdk/portable.py` 生成便携 ZIP。归档只包含可执行文件和使用指南，离线目录已嵌入宿主。请勿把整个源码目录作为桌面版发布。
 
 可选的 `config.toml` 示例
 

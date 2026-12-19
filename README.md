@@ -8,7 +8,7 @@ Build a Windows desktop workspace from independent overlays and event monitors. 
 
 ## Quick start
 
-Use Windows 10/11 with WebView2. HTML plugins run without Python. For Python plugins and SDK commands, Python 3.12 is recommended. The standard-library plugins have also been tested on 3.13. Place the `plugins/` folder and optional `config.toml` beside `screen-hud.exe`. Earlier [releases](https://github.com/alvinfunborn/screen-hud/releases) may use the previous interface.
+Use Windows 10/11 x64 with WebView2. Extract the ZIP and run `screen-hud.exe` or use the installer. HTML layers require no Python. For packaged Python, install the managed runtime on demand in Settings. The desktop app starts with development folders disabled. Older [releases](https://github.com/alvinfunborn/screen-hud/releases) may use a different interface.
 
 Try **Discover & install → Custom crosshair → Review → Install → Add to scene**. Change the color, gap and line width in the preview, then choose **Add & start**. Use the sliders button on any instance to edit its settings. Closing the editor discards unsaved changes.
 
@@ -22,8 +22,8 @@ Use **Discover & install → GitHub → Connect** to verify the [official index]
 
 ## More desktop controls
 
-1. Choose **Clock**, pick an output and click **Add & start**. No pixels are needed.
-2. Add **InspectPoint** and choose **Select on screen**. Drag to mark a region or click for a single pixel. Right-click or choose **Cancel** to discard the selection. You can also enter physical pixel coordinates. Confirm the input and destination, then click **Run once**. A manual instance stays idle between requests.
+1. Select an installed layer and pick a display. **Add & start** creates an instance. A foreground application binding stops it when you switch away and restarts it on return. It matches an executable path, so another window of the same application also qualifies.
+2. For screen inputs, select a small region. Coordinates refer to the desktop, including other windows over the target. The tray icon shows a red dot when inputs are enabled. **Stop all** also closes MCP.
 3. Select a display to filter its instances. Use **…** to configure, duplicate, position, reorder or remove a layer. Higher rows appear in front. Drag the anchor in **Position layer** or press Esc to cancel.
 4. Hiding keeps inputs active. Pausing withdraws subscriptions and clears the layer. Stopping releases the worker and revokes approval. **Stop all** retains the scene configuration.
 5. Manage saved scenes using the top menu. Switching scenes stops active instances. Review the list before using **Start scene**. Rebind affected instances if the display layout changes.
@@ -42,13 +42,13 @@ Minimize to keep layers running. The tray menu can restore the window or stop al
 | [FaceMask](plugins/FaceMask/README.md) | Face masking with `opencv-python-headless>=4.8,<5`, NumPy and Pillow |
 | [FaceRecognition](plugins/FaceRecognition/README.md) | InsightFace tracking and local identity matching |
 
-Run trusted plugins only. Discovery reads static files. Packaged Python runs in Windows AppContainer without network capabilities. Development folders and legacy Python retain the current user's file and network access. Permissions are self-declared. Legacy plugins can install dependencies or send frames externally. The host captures a display before delivering cropped regions to subscribers. It attempts to exclude its own overlays from capture. Local masks do not guarantee redaction in a recording or shared screen.
+Run trusted plugins only. Discovery reads static files. Packaged Python runs in Windows AppContainer without network capabilities. Development folders and legacy Python retain the current user's file and network access. Permissions are self-declared. Legacy plugins can install dependencies or send frames externally. The host merges requested regions for readback and crops the result per subscriber. It attempts to exclude its own overlays from capture. Local masks do not guarantee redaction in a recording or shared screen.
 
 Optional MCP access is off by default. Enabling it allows local programs running as your user to inspect status and event text, control approved instances and show temporary text. Configure a stdio client to run `uv run /absolute/path/to/mcp-server/server.py`. The tools are `status`, `control` and `annotate`.
 
 ## Build and test
 
-Install Node.js, the Rust MSVC toolchain and Visual Studio C++ build tools. Set `SCREENHUD_PYTHON` to select a specific interpreter instead of `python` on PATH. Settings checks Python and offers a managed Python 3.12 download when Python is missing and uv is present. It also offers Chinese or English UI and optional global shortcuts for visibility, switching scenes and stopping all instances.
+Install Node.js, the Rust MSVC toolchain and Visual Studio C++ build tools. For local plugins only, enable development folders in Settings and optionally select Python using `SCREENHUD_PYTHON`. Packaged plugins use managed CPython 3.13.13 x64 and per-package dependencies.
 
 ```powershell
 npm ci
@@ -74,7 +74,7 @@ npm run tauri build -- --no-bundle
 
 UI checks use Edge and mock displays. Host tests use synthetic frames and real Python workers. The optional native smoke test requires uv, a free port 1420 and a closed desktop app. Run `npm run build`, `cargo build --manifest-path src-tauri/Cargo.toml --locked`, then `python tests/native_smoke.py`. It opens test layers, samples one 8×8 region locally and exercises MCP using temporary scenes. No screenshot is saved.
 
-Run `python sdk/portable.py` to build the portable ZIP with a clean configuration and selected plugin files. Alternatively, distribute `src-tauri/target/release/screen-hud.exe` with the selected plugin directories. Exclude local photos, caches, secrets and development settings. Optional configuration defaults for new inputs and legacy plugins without an interval are shown below.
+Run `npm run tauri build` for a per-user NSIS installer. Run `python sdk/portable.py` after the build to package only the executable and [Windows guide](docs/windows.md). The offline library is embedded. The source tree includes development folders with full user access. Keep them out of desktop archives. Optional configuration defaults are shown below.
 
 ```toml
 [monitoring]

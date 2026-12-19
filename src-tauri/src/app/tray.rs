@@ -15,13 +15,13 @@ pub(super) fn restore(app: &AppHandle) {
 
 pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let menu = MenuBuilder::new(app)
-        .item(&MenuItemBuilder::with_id("hud-open", "Open Screen HUD").build(app)?)
-        .item(&MenuItemBuilder::with_id("hud-hide", "Show / hide layers").build(app)?)
-        .item(&MenuItemBuilder::with_id("hud-stop", "Stop all layers and inputs").build(app)?)
+        .item(&MenuItemBuilder::with_id("hud-open", "打开 / Open Screen HUD").build(app)?)
+        .item(&MenuItemBuilder::with_id("hud-hide", "显示或隐藏 / Show or hide").build(app)?)
+        .item(&MenuItemBuilder::with_id("hud-stop", "全部停止 / Stop all").build(app)?)
         .separator()
-        .item(&MenuItemBuilder::with_id("hud-exit", "Quit Screen HUD").build(app)?)
+        .item(&MenuItemBuilder::with_id("hud-exit", "退出 / Quit Screen HUD").build(app)?)
         .build()?;
-    TrayIconBuilder::new()
+    TrayIconBuilder::with_id("screenhud")
         .tooltip("Screen HUD")
         .menu(&menu)
         .icon(Image::from_bytes(include_bytes!("../../icons/icon.ico"))?)

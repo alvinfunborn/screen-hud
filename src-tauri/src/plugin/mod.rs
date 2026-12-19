@@ -42,8 +42,6 @@ pub struct Plugin {
     pub name: String,
     pub path: PathBuf,
     pub digest: Option<String>,
-    pub publisher: Option<String>,
-    pub official: bool,
     pub previous: Option<String>,
     #[serde(skip)]
     pub content: Option<packages::Content>,
@@ -131,7 +129,7 @@ impl Plugin {
     pub fn unchanged(&self) -> Result<bool> {
         if self.digest.is_some() {
             let disk = packages::load(&self.path)?;
-            return Ok(disk.digest == self.digest && disk.publisher == self.publisher);
+            return Ok(disk.digest == self.digest);
         }
         let current = Self::read(&self.path)?;
         Ok(current.spec == self.spec && current.entry_digest == self.entry_digest)
@@ -208,8 +206,6 @@ impl Plugin {
             path,
             spec,
             digest: None,
-            publisher: None,
-            official: false,
             previous: None,
             content: None,
             entry_digest: Some(hash.finalize().into()),
@@ -223,19 +219,25 @@ pub fn primary_directory() -> Option<PathBuf> {
 
 #[derive(Serialize)]
 pub struct ScanIssue {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repair: Option<String>,
     name: String,
     message: String,
 }
 
-pub fn scan(dir: &Path) -> (BTreeMap<String, Plugin>, Vec<ScanIssue>) {
+pub fn scan(dir: &Path, developer: bool) -> (BTreeMap<String, Plugin>, Vec<ScanIssue>) {
     let mut plugins = BTreeMap::new();
     let mut issues = vec![];
-    for dir in plugin_state::candidate_plugins_dirs() {
+    for dir in plugin_state::candidate_plugins_dirs()
+        .into_iter()
+        .filter(|_| developer)
+    {
         let entries = match fs::read_dir(&dir) {
             Ok(v) => v,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => {
                 issues.push(ScanIssue {
+                    repair: None,
                     name: dir.display().to_string(),
                     message: e.to_string(),
                 });
@@ -251,6 +253,7 @@ pub fn scan(dir: &Path) -> (BTreeMap<String, Plugin>, Vec<ScanIssue>) {
                 Ok(p) => {
                     if plugins.contains_key(&p.name) {
                         issues.push(ScanIssue {
+                            repair: None,
                             name: p.name,
                             message: format!("Duplicate local ID. Skipped {}", p.path.display()),
                         });
@@ -259,6 +262,7 @@ pub fn scan(dir: &Path) -> (BTreeMap<String, Plugin>, Vec<ScanIssue>) {
                     }
                 }
                 Err(e) => issues.push(ScanIssue {
+                    repair: None,
                     name: entry.file_name().to_string_lossy().into_owned(),
                     message: e.to_string(),
                 }),

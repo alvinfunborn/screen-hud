@@ -1,4 +1,4 @@
-"""Check the signed offline snapshot and open separate, non-overwriting Git workspaces."""
+"""Check the offline snapshot and open separate, non-overwriting Git workspaces."""
 import argparse
 import json
 import subprocess

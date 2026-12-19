@@ -18,7 +18,10 @@ export function pageDocument(html: string) {
 <style>html,body {margin:0;background:transparent;overflow:hidden;}</style>
 <script>
 (() => {
-  let state;
+  let state, reported=false;
+  function report(status) {parent.postMessage({type:'screenhud:page',status},'*')}
+  window.addEventListener('error',()=>report('error'));
+  window.addEventListener('unhandledrejection',()=>report('error'));
   const updates = new Set();
   window.ScreenHUD = Object.freeze({
     get state() {return state},
@@ -34,6 +37,10 @@ export function pageDocument(html: string) {
     document.documentElement.style.setProperty('--hud-x',state.x+'%');
     document.documentElement.style.setProperty('--hud-y',state.y+'%');
     for(const fn of updates)fn(state);
+    if(!reported && !state.preview && !state.hidden){
+      reported=true;
+      requestAnimationFrame(()=>requestAnimationFrame(()=>report('frame')));
+    }
   });
 })();
 </script>`;

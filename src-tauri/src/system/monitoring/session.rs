@@ -21,6 +21,7 @@ pub struct Session {
     pub source: Option<String>,
     pub target: Option<String>,
     pub ready: bool,
+    pub page_state: Option<&'static str>,
     pub hidden: bool,
     pub html: Option<String>,
     pub layer: Value,
@@ -113,6 +114,7 @@ impl Session {
             target: c.target.clone(),
             view,
             ready: resumed || page,
+            page_state: None,
             html,
             layer: if page {
                 json!({"data":null})
@@ -338,7 +340,7 @@ impl Session {
         layer
     }
     pub fn status(&self) -> Value {
-        json!({"pixels":self.view.is_some(),"hasLayer":!self.layer.is_null(),"state":if !self.ready{"starting"}else{"running"},"session":self.id,
+        json!({"pageState":self.page_state,"pixels":self.view.is_some(),"hasLayer":!self.layer.is_null(),"state":if !self.ready{"starting"}else{"running"},"session":self.id,
             "hidden":self.hidden,"busy":self.waiting||self.processing.is_some()||self.manual&&self.next.is_some(),
             "delivered":self.delivered,"skipped":self.skipped,"stale":self.stale,"latency":self.latency,
             "last":self.last,"endToEnd":self.end_to_end,"bytes":self.bytes,"interval":self.interval})

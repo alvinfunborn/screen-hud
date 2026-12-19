@@ -23,11 +23,12 @@ pub struct Batch {
     pub requests: Vec<Request>,
     pub time: u64,
     pub sequence: u64,
+    pub fresh: bool,
 }
 pub type Frames = HashMap<View, Arc<Image>>;
 pub struct Capture {
     pub tx: SyncSender<Batch>,
-    pub rx: Receiver<(Batch, Result<Frames, String>)>,
+    pub rx: Receiver<(Batch, Result<Frames, String>, serde_json::Value)>,
     pub busy: bool,
 }
 
@@ -44,14 +45,34 @@ fn crop(src: &Image, rect: Rect) -> Image {
     }
 }
 
+#[cfg(test)]
 pub fn sample(
     batch: &Batch,
     read: impl FnOnce() -> Result<Image, String>,
 ) -> Result<Frames, String> {
-    let src = Arc::new(read()?);
+    split(batch, Arc::new(read()?), 0, 0)
+}
+
+fn bounds(batch: &Batch) -> [u32; 4] {
+    let mut left = u32::MAX;
+    let mut top = u32::MAX;
+    let mut right = 0;
+    let mut bottom = 0;
+    for req in &batch.requests {
+        let r = req.view.rect;
+        left = left.min(r.x);
+        top = top.min(r.y);
+        right = right.max(r.x + r.width);
+        bottom = bottom.max(r.y + r.height);
+    }
+    [left, top, right - left, bottom - top]
+}
+fn split(batch: &Batch, src: Arc<Image>, x: u32, y: u32) -> Result<Frames, String> {
     let mut views = HashMap::new();
     for Request { view, .. } in &batch.requests {
-        let r = view.rect;
+        let mut r = view.rect;
+        r.x -= x;
+        r.y -= y;
         if !r.fits(src.width as u32, src.height as u32) {
             return Err("Display resized".into());
         }
@@ -77,14 +98,20 @@ impl Capture {
             .spawn(move || {
                 let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let mut grabber = crate::monitor::screen_shot::Grabber::new(display);
-                while let Ok(mut batch) = requests.recv() {
-                    let start = std::time::Instant::now();
-                    let image = grabber.read();
-                    batch.time = batch
-                        .time
-                        .saturating_add(start.elapsed().as_millis() as u64);
-                    let result = sample(&batch, || image);
-                    if reply.send((batch, result)).is_err() {
+                let mut times=std::collections::VecDeque::<u64>::new();
+                while let Ok(batch) = requests.recv() {
+                    let start=std::time::Instant::now();
+                    let area=bounds(&batch);
+                    let image=grabber.read(area,batch.fresh);
+                    let read_ms=start.elapsed().as_millis() as u64;
+                    let mut backend="error";
+                    let result=image.and_then(|(img,method)|{backend=method;split(&batch,img,area[0],area[1])});
+                    let total=start.elapsed().as_millis() as u64;
+                    if times.len()>=120{times.pop_front();}
+                    times.push_back(total);
+                    let mut sorted=times.iter().copied().collect::<Vec<_>>();sorted.sort_unstable();
+                    let stats=serde_json::json!({"backend":backend,"read":read_ms,"crop":total-read_ms,"p95":sorted[(sorted.len()*95).div_ceil(100)-1],"width":area[2],"height":area[3]});
+                    if reply.send((batch,result,stats)).is_err(){
                         break;
                     }
                 }

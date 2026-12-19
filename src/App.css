@@ -1239,3 +1239,57 @@ dialog p {
     padding-inline: 8px;
   }
 }
+
+.pref-tabs {
+  display: flex;
+  gap: 4px;
+  background: #11171d;
+  padding: 4px;
+  border-radius: 9px;
+  margin: 4px 0 18px;
+}
+.pref-tabs button {
+  flex: 1;
+  padding: 7px 4px;
+  color: #9caebe;
+  font-size: 13px;
+}
+.pref-tabs button[aria-pressed="true"] {
+  color: var(--mint);
+  background: #213630;
+  border-radius: 6px;
+}
+.binding {
+  margin: 10px 0;
+  font-size: 12px;
+  color: #acbecc;
+}
+.binding summary {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding: 4px 0;
+}
+.binding select {
+  width: auto;
+  min-width: 0;
+  flex: 1;
+}
+.binding p {
+  font-size: 12px;
+  line-height: 1.4;
+  margin: 6px 0;
+}
+.capture-stats {
+  display: block;
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.preferences small {
+  color: #9cabb9;
+}
+.preferences .warn {
+  color: #f2bf76;
+}
+.preferences select {
+  margin: 0;
+}

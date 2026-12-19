@@ -36,7 +36,6 @@ async function check() {
           ...spec,
           name: spec.id,
           digest: sha256,
-          official: true,
           path: spec.id,
           options: {},
           preview: html,
@@ -69,7 +68,7 @@ async function check() {
           metadata: { currentWindow: { label: "main" } },
           transformCallback: () => 1,
           invoke: async (cmd, args = {}) => {
-            if (cmd === "shortcuts") return args.enabled ? [args.key] : [];
+            if (cmd === "shortcuts") return { bindings: [], active: [] };
             if (cmd === "runtime") return { python: "3.13.3", uv: true };
             if (cmd === "finish_selection") {
               window.selectionResult = args;
@@ -100,7 +99,14 @@ async function check() {
             if (op === "catalog") return structuredClone(catalog);
             if (op === "install") plugins.push(catalog.find((p) => p.name === request.plugin));
             if (op === "toggle_layers") d.hiddenAll = !d.hiddenAll;
-            if (op === "scan") d.issues = [];
+            if (op === "scan") {
+              if (window.delayScan)
+                await new Promise((r) => {
+                  window.resumeScan = r;
+                });
+              d.issues = [];
+            }
+            if (op === "stop_all") window.stops = (window.stops || 0) + 1;
             if (op === "save") {
               if (!config.id) config.id = instances.length + 1;
               instances[config.id - 1] = config;
@@ -213,7 +219,15 @@ async function check() {
     await click("Position layer");
     await p.keyboard.press("Escape");
     await click("Start Build indicator");
+    await p.evaluate(() => (window.delayScan = true));
+    await click("Rescan plugins");
+    await p.waitForFunction(() => window.resumeScan);
     await click("Stop all");
+    await p.waitForFunction(() => window.stops);
+    await p.evaluate(() => {
+      window.delayScan = false;
+      window.resumeScan();
+    });
     await p.getByText("0 active").waitFor();
     await click("InspectPoint");
     assert(

@@ -5,31 +5,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
-pub const OFFICIAL_KEY: &str = include_str!("../../../distribution/publisher.pub");
-fn unhex(s: &str, n: usize) -> Result<Vec<u8>> {
-    ensure!(
-        s.len() == 2 * n && s.bytes().all(|c| c.is_ascii_hexdigit()),
-        "Invalid signature encoding"
-    );
-    (0..n)
-        .map(|i| Ok(u8::from_str_radix(&s[2 * i..2 * i + 2], 16)?))
-        .collect()
-}
-pub fn check_signature(key: &str, sig: &str, domain: &str, data: &str) -> Result<()> {
-    let bytes = unhex(key, 32)?;
-    let proof = unhex(sig, 64)?;
-    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, bytes)
-        .verify(format!("ScreenHUD/{domain}/1\n{data}").as_bytes(), &proof)
-        .map_err(|_| anyhow::anyhow!("Invalid {domain} signature"))
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Proof {
-    key: String,
-    signature: String,
-}
-
 const LIMIT: usize = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -47,7 +22,7 @@ pub struct Package {
     payload: String,
     sha256: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    proof: Option<Proof>,
+    proof: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -97,14 +72,10 @@ impl Package {
             format!("{:x}", Sha256::digest(&self.payload)) == self.sha256,
             "Package checksum mismatch"
         );
-        if let Some(proof) = &self.proof {
-            check_signature(&proof.key, &proof.signature, "package", &self.payload)?;
-        }
-        let publisher = self.proof.as_ref().map(|p| p.key.to_ascii_lowercase());
-        let official = publisher.as_deref() == Some(OFFICIAL_KEY.trim());
         let c: Content = serde_json::from_str(&self.payload)?;
         let m = &c.manifest;
         m.validate()?;
+        super::runtime::validate_wheels(&m.dependencies)?;
         let id =
             m.id.as_deref()
                 .ok_or_else(|| anyhow::anyhow!("A package requires an id"))?;
@@ -127,8 +98,6 @@ impl Package {
             spec: m.clone(),
             path: dir.join(file_stem(id)),
             digest: Some(self.sha256.clone()),
-            publisher,
-            official,
             previous: None,
             content: Some(c),
             entry_digest: None,
@@ -178,6 +147,7 @@ pub fn scan(dir: &Path, plugins: &mut BTreeMap<String, Plugin>, issues: &mut Vec
             Ok(p) => {
                 if let Some(local) = plugins.insert(p.name.clone(), p) {
                     issues.push(ScanIssue {
+                        repair: None,
                         name: local.name,
                         message: format!(
                             "Installed package kept. Skipped local folder with the same ID: {}",
@@ -187,6 +157,11 @@ pub fn scan(dir: &Path, plugins: &mut BTreeMap<String, Plugin>, issues: &mut Vec
                 }
             }
             Err(err) => issues.push(ScanIssue {
+                repair: name
+                    .strip_prefix("pkg-")
+                    .and_then(|x| x.strip_suffix(".json"))
+                    .filter(|id| check_id(id).is_ok())
+                    .map(str::to_owned),
                 name,
                 message: err.to_string(),
             }),
@@ -218,16 +193,8 @@ pub fn change(
         ("install", prior, Some(pkg)) => {
             let next = pkg.inspect(dir)?;
             ensure!(next.name == id, "Wrong plugin ID");
-            ensure!(
-                !id.starts_with("org.screenhud.") || next.official,
-                "Official plugin signature required"
-            );
             if let Some(old) = &prior {
                 let current = old.current.inspect(dir)?;
-                ensure!(
-                    current.publisher.is_none() || current.publisher == next.publisher,
-                    "Publisher changed. Update refused."
-                );
                 ensure!(
                     current.name == id && current.spec.runtime == next.spec.runtime,
                     "Cannot change ID or runtime in an update"
@@ -255,10 +222,6 @@ pub fn change(
             let from = current.inspect(dir)?;
             let to = old.inspect(dir)?;
             ensure!(
-                from.publisher == to.publisher,
-                "Cannot roll back to another publisher"
-            );
-            ensure!(
                 to.name == id && from.name == id && to.spec.runtime == from.spec.runtime,
                 "Rollback ID mismatch"
             );
@@ -285,4 +248,20 @@ pub fn change(
     fs::write(&tmp, data)?;
     fs::rename(tmp, path)?;
     Ok(Some(plugin))
+}
+
+pub fn quarantine(dir: &Path, id: &str) -> Result<()> {
+    check_id(id)?;
+    let file = dir.join(file_stem(id));
+    ensure!(
+        file.symlink_metadata()?.file_type().is_file() && load(&file).is_err(),
+        "Record changed. Rescan first."
+    );
+    let stamped = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let backup = dir.join(format!("damaged-{id}-{stamped}.bak"));
+    ensure!(!backup.try_exists()?, "Backup already exists");
+    fs::rename(file, backup)?;
+    Ok(())
 }

@@ -56,8 +56,6 @@ export type Plugin = {
   id?: string;
   title?: string;
   digest?: string;
-  publisher?: string;
-  official?: boolean;
   previous?: string;
   runtime?: "html" | "python" | "python-html";
   name: string;
@@ -75,6 +73,7 @@ export type Plugin = {
   options: Record<string, string[]>;
 };
 export type Instance = {
+  application?: string;
   name: string;
   plugin: string;
   id: number;
@@ -95,6 +94,7 @@ export type State = {
   busy?: boolean;
   pixels?: boolean;
   hasLayer?: boolean;
+  pageState?: "frame" | "error" | "timeout" | null;
   delivered?: number;
   interval?: number;
   stale?: number;
@@ -105,6 +105,12 @@ export type State = {
   bytes?: number;
 };
 export type Snapshot = {
+  telemetry?: Record<
+    string,
+    { backend: string; read: number; crop: number; p95: number; width: number; height: number }
+  >;
+  desktop?: { developer: boolean; budget: string; exclude: boolean; sync: boolean; updates: boolean };
+  lastSync?: number;
   policyInvalid?: boolean;
   revision: number;
   hiddenAll?: boolean;
@@ -115,7 +121,7 @@ export type Snapshot = {
   now: number;
   displays: Display[];
   plugins: Plugin[];
-  issues?: { name: string; message: string }[];
+  issues?: { name: string; message: string; repair?: string }[];
   approved: number[];
   bridge: boolean;
   states: Record<number, State>;
@@ -138,6 +144,7 @@ export function route(d: Snapshot, c: Instance) {
       (c.region ? tr(" · region") : p?.input === "geometry" ? tr(" · size") : "")
     : tr("No capture");
   return (
+    (c.application ? c.application.split(/[\\/]/).pop() + " · " : "") +
     input +
     " → " +
     (c.target ? displayLabel(d, c.target) : p?.output === "events" ? tr("Events") : tr("Background"))

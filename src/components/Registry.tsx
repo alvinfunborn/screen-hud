@@ -5,7 +5,6 @@ import type { Plugin } from "../host";
 
 const official = "alvinfunborn/screen-hud-registry";
 type Release = {
-  publisher: string;
   title: string;
   id: string;
   runtime: string;
@@ -79,11 +78,11 @@ export function Registry({
       <p>
         {name.trim().toLowerCase() === official
           ? zh
-            ? "连接时将验证官方索引签名，并同步已撤回的版本。"
-            : "Connecting verifies the official index signature and syncs revoked versions."
+            ? "从 GitHub 获取公开目录，同时同步撤回记录。"
+            : "Load the public catalog and sync revoked releases."
           : zh
-            ? "自定义索引由仓库所有者维护，请核对来源和发布者公钥。"
-            : "Custom indexes are maintained by their owners. Check the source and publisher key."}
+            ? "任何人都可以维护索引。请自行核对来源与权限。"
+            : "Anyone can publish an index. Review sources and permissions."}
       </p>
       <form
         className="registry-source"
@@ -144,15 +143,11 @@ export function Registry({
             ? tr("Incompatible")
             : existing && !existing.digest
               ? tr("Local folder")
-              : existing?.publisher && existing.publisher !== r.publisher
-                ? zh
-                  ? "发布者不匹配"
-                  : "Publisher mismatch"
-                : existing && existing.runtime !== r.runtime
-                  ? tr("Runtime changed")
-                  : existing?.version === r.version && existing.digest !== r.sha256
-                    ? tr("Version conflict")
-                    : null;
+              : existing && existing.runtime !== r.runtime
+                ? tr("Runtime changed")
+                : existing?.version === r.version && existing.digest !== r.sha256
+                  ? tr("Version conflict")
+                  : null;
         const update = existing && newer(r.version, existing.version);
         return (
           <div className="package-row" key={r.id}>

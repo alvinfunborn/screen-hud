@@ -31,6 +31,7 @@ pub struct Grabber {
     display: MonitorInfo,
     dx: Option<Desktop>,
     retry: std::time::Instant,
+    cached: Option<([u32; 4], std::sync::Arc<Image>)>,
 }
 
 impl Grabber {
@@ -38,27 +39,61 @@ impl Grabber {
         Self {
             display,
             dx: None,
+            cached: None,
             retry: std::time::Instant::now(),
         }
     }
-    pub fn read(&mut self) -> Result<Image, String> {
+    pub fn read(
+        &mut self,
+        area: [u32; 4],
+        fresh: bool,
+    ) -> Result<(std::sync::Arc<Image>, &'static str), String> {
         if self.dx.is_none() && std::time::Instant::now() >= self.retry {
             self.dx = Desktop::open(&self.display)
                 .map_err(|e| debug!("DXGI unavailable: {e}"))
                 .ok();
             self.retry = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            self.cached = None;
         }
         if let Some(dx) = &mut self.dx {
-            match dx.next(&self.display) {
-                Ok(Some(image)) => return Ok(image),
-                Ok(None) => {} // A static desktop can have no newly acquired frame.
+            match dx.next(&self.display, area) {
+                Ok(Some(img)) => {
+                    let img = std::sync::Arc::new(img);
+                    self.cached = Some((area, img.clone()));
+                    return Ok((img, "DXGI"));
+                }
+                Ok(None) if !fresh => {
+                    if let Some((r, frame)) = &self.cached {
+                        if *r == area {
+                            return Ok((frame.clone(), "DXGI · cached"));
+                        }
+                    }
+                }
+                Ok(None) => {}
                 Err(e) => {
                     debug!("Releasing DXGI source: {e}");
                     self.dx = None;
+                    self.cached = None;
                 }
             }
         }
-        self.display.screen_shot_gdi()
+        let mut m = self.display.clone();
+        m.x += area[0] as i32;
+        m.y += area[1] as i32;
+        m.width = area[2] as i32;
+        m.height = area[3] as i32;
+        let img = std::sync::Arc::new(m.screen_shot_gdi()?);
+        if self.dx.is_some() {
+            self.cached = Some((area, img.clone()));
+        }
+        Ok((
+            img,
+            if self.dx.is_some() {
+                "GDI · no new DXGI frame"
+            } else {
+                "GDI · fallback"
+            },
+        ))
     }
 }
 
@@ -67,6 +102,7 @@ struct Desktop {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     staging: Option<ID3D11Texture2D>,
+    size: [u32; 2],
 }
 
 struct FrameGuard<'a>(&'a IDXGIOutputDuplication);
@@ -116,13 +152,14 @@ impl Desktop {
                         context,
                         duplication,
                         staging: None,
+                        size: [0, 0],
                     });
                 }
             }
         }
         anyhow::bail!("Display not found")
     }
-    fn next(&mut self, m: &MonitorInfo) -> anyhow::Result<Option<Image>> {
+    fn next(&mut self, m: &MonitorInfo, area: [u32; 4]) -> anyhow::Result<Option<Image>> {
         unsafe {
             let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
             let mut resource = None;
@@ -148,7 +185,18 @@ impl Desktop {
                         == windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
                 "Display orientation or format requires GDI"
             );
+            let [x, y, width, height] = area;
+            anyhow::ensure!(
+                width > 0 && height > 0 && x + width <= desc.Width && y + height <= desc.Height,
+                "Invalid readback area"
+            );
+            if self.size != [width, height] {
+                self.staging = None;
+                self.size = [width, height];
+            }
             if self.staging.is_none() {
+                desc.Width = width;
+                desc.Height = height;
                 desc.Usage = D3D11_USAGE_STAGING;
                 desc.BindFlags = 0;
                 desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
@@ -160,9 +208,18 @@ impl Desktop {
                 .staging
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("Missing staging texture"))?;
-            self.context.CopyResource(dst, &tex);
-            let stride = m.width as usize * 4;
-            let mut data = vec![0; stride * m.height as usize];
+            let region = windows::Win32::Graphics::Direct3D11::D3D11_BOX {
+                left: x,
+                top: y,
+                front: 0,
+                right: x + width,
+                bottom: y + height,
+                back: 1,
+            };
+            self.context
+                .CopySubresourceRegion(dst, 0, 0, 0, 0, &tex, 0, Some(&region));
+            let stride = width as usize * 4;
+            let mut data = vec![0; stride * height as usize];
             let mut mapped =
                 windows::Win32::Graphics::Direct3D11::D3D11_MAPPED_SUBRESOURCE::default();
             self.context.Map(
@@ -186,8 +243,8 @@ impl Desktop {
             }
             self.context.Unmap(dst, 0);
             Ok(Some(Image {
-                width: m.width,
-                height: m.height,
+                width: width as i32,
+                height: height as i32,
                 data,
             }))
         }

@@ -32,6 +32,8 @@ impl Rect {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Instance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<String>,
     pub id: u64,
     pub plugin: String,
     pub name: String,
@@ -72,6 +74,14 @@ impl Instance {
                 && (self.trigger != "timer" || self.interval >= 8),
             "Invalid schedule"
         );
+        if let Some(path) = &self.application {
+            ensure!(
+                Path::new(path).is_absolute()
+                    && path.len() <= 32768
+                    && path.to_ascii_lowercase().ends_with(".exe"),
+                "Choose a running application"
+            );
+        }
         p.validate_settings(&self.settings)?;
         ensure!(
             self.source.is_some() == (p.input != "none")

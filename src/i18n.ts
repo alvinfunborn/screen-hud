@@ -244,7 +244,13 @@ const messages: Record<string, string> = {
   "Preparing Windows AppContainer": "正在准备 Windows AppContainer",
   "Runtime ready": "运行环境已就绪",
   "Downloading and verifying pinned wheels": "正在下载并校验依赖",
-  "Downloading Python 3.12 via uv": "正在通过 uv 下载 Python 3.12",
+  "Downloading managed Python": "正在下载托管 Python",
+  "Prepare managed Python in Settings": "请在设置中准备托管 Python 环境",
+  "Review after scan": "扫描完成，请重新确认后启动",
+  "Desktop locked. Review input.": "桌面已锁定，请重新检查输入范围",
+  "Stop packaged Python workers before runtime changes": "修改环境前，请先停止使用托管 Python 的实例",
+  "Wheel setup failed. Check hashes, network and Python compatibility.":
+    "依赖安装失败，请核对文件摘要、网络及 Python 版本兼容性",
 };
 export let zh =
   (localStorage.getItem("lang") ?? (navigator.language.startsWith("zh") ? "zh" : "en")) === "zh";

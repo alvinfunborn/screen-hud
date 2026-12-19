@@ -17,10 +17,12 @@ pub fn create_app_builder() -> tauri::Builder<tauri::Wry> {
         }))
         .invoke_handler(tauri::generate_handler![
             command::host,
+            crate::api::updates::updates,
             super::shortcuts::shortcuts,
             crate::plugin::registry::registry,
             crate::plugin::runtime::runtime,
             command::overlay_ready,
+            command::page_status,
             crate::api::picker::pick_region,
             crate::api::picker::preview_anchor,
             crate::api::picker::picker_ready,

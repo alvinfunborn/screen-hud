@@ -15,15 +15,24 @@ const send = body=>fetch('/report',{method:'POST', body:JSON.stringify(body)});
 const call=(op,kv={})=>window.__TAURI_INTERNALS__.invoke('host',{request:{op,...kv}});
 const sleep = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 try {
-  const d=await call("snapshot");
-  const partial=await call("snapshot",{known:d.revision});
+  const initial=await call("snapshot");
+  if(initial.desktop.developer||initial.plugins.some(p=>!p.digest))throw Error("Local code enabled by default");
+  const d=await call("desktop",{desktop:{...initial.desktop,developer:true}});
+  const scanned=await call("scan");
+  if(!scanned.plugins.length)throw Error("Empty library after scan");
+  const partial=await call("snapshot",{known:scanned.revision});
   if(!partial.partial||partial.library||partial.plugins)throw Error("Expected compact host snapshot");
   let invalid="";
   try{await window.__TAURI_INTERNALS__.invoke("registry",{repository:"invalid",selection:null})}
   catch(e){invalid=String(e)}
   if(!invalid.includes("owner/name"))throw Error("Registry command missing: "+invalid);
   const env=await window.__TAURI_INTERNALS__.invoke("runtime",{action:"check",info:null,progress:"__CHANNEL__:99"});
-  if(!env.python)throw Error("Runtime not detected");
+  if(!env.version)throw Error("Missing managed runtime metadata");
+  if(window.testRuntime){
+    const managed=await window.__TAURI_INTERNALS__.invoke("runtime",{action:"download",info:null,progress:"__CHANNEL__:99"});
+    if(!managed.python)throw Error("Managed runtime setup failed");
+    await send({managed:managed.python,bytes:managed.bytes});
+  }
   const keys=(enabled)=>window.__TAURI_INTERNALS__.invoke("shortcuts",{key:"Ctrl+Alt+H",enabled});
   if(!(await keys(true)).includes("Ctrl+Alt+H")||(await keys(false)).includes("Ctrl+Alt+H"))throw Error("Shortcut registration");
   await send({runtime:env.python,shortcut:true});
@@ -64,26 +73,35 @@ try {
     await sleep(100);
   }
   const probe=await call("snapshot");
-  await send({probe:probe.states[3]});
+  await send({probe:probe.states[3],telemetry:probe.telemetry[key]});
+  if(probe.telemetry[key].width!==8||probe.telemetry[key].height!==8)throw Error("Region readback");
   if(probe.states[3].stale!==0||probe.states[3].bytes!==256||probe.counts[key]!==1||probe.states[3].last==null)throw Error("Manual input");
   await call("stop",{id:3});
   let raw=await (await fetch("/test-package")).text();
   if(window.online){
+    const update=await window.__TAURI_INTERNALS__.invoke("updates",{download:null});
+    if(!update.current)throw Error("Missing host version");
+    await send({hostUpdate:update});
     const repository="alvinfunborn/screen-hud-registry";
     const read=selection=>window.__TAURI_INTERNALS__.invoke("registry",{repository,selection});
     const list=await read(null);
     const item=list.find(p=>p.id==="org.screenhud.crosshair");
     raw=await read([item.id,item.sha256]);
-    await send({signedIndex:list.length});
+    await send({publicIndex:list.length});
   }
   const p=await call("inspect",{package:raw});
-  if(!p.official)throw Error("Publisher verification failed");
+  if(!p.digest)throw Error("Missing checksum");
   await call("install",{plugin:p.name,package:raw,digest:p.digest});
   const options=Object.fromEntries(Object.entries(p.settings).map(([k,v])=>[k,v.default]));
   await call("save",{config:{...clock,plugin:p.name,name:p.title,settings:options,
      x:50,y:50,trigger:"page",interval:0},start:true});
-  await sleep(450);
-  const page=await call("snapshot");
+  let page;
+  for(let i=0;i<75;i++){
+    await sleep(100);
+    page=await call("snapshot");
+    if(page.states[4].pageState==="frame")break;
+  }
+  if(page.states[4].pageState!=="frame")throw Error("Missing page response: "+page.states[4].pageState);
   if(page.states[4].state!=="running"||!page.states[4].hasLayer||page.states[4].delivered||page.counts[key]!==1)throw Error("HTML page");
   const config=page.library.scenes[page.library.active].instances.find(i=>i.id===4);
   config.settings.gap=12;
@@ -119,6 +137,7 @@ try {
 finally {await window.__TAURI_INTERNALS__.invoke("plugin:window|close",{label:"main"})}
 </script>"""
 REPORTS = []
+RUNTIME = os.getenv("SCREENHUD_TEST_RUNTIME") == "1"
 ONLINE = os.getenv("SCREENHUD_TEST_ONLINE") == "1"
 SOAK = int(os.getenv("HUD_SOAK_SECONDS", "0"))
 
@@ -135,7 +154,7 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
-            self.wfile.write(f"<script>window.online={int(ONLINE)};window.soak={SOAK}</script>".encode())
+            self.wfile.write(f"<script>window.testRuntime={int(RUNTIME)};window.online={int(ONLINE)};window.soak={SOAK}</script>".encode())
             self.wfile.write(SHELL)
         elif self.path == "/test-package":
             self.send_response(200)
@@ -172,7 +191,7 @@ if __name__ == "__main__":
                               cwd=ROOT, creationflags=subprocess.CREATE_NO_WINDOW,
                               stdout=subprocess.DEVNULL) as app:
             try:
-                for _ in range(400 + SOAK * 10 + 1200 * ONLINE):
+                for _ in range(400 + SOAK * 10 + 1200 * ONLINE + 1800 * RUNTIME):
                     if app.poll() is not None:
                         break
                     if any("mcp" in r for r in REPORTS):

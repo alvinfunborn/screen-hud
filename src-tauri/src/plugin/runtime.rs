@@ -1,29 +1,57 @@
-//! Per-package isolated Python runtime. No Python process runs during discovery.
+//! Pinned, on-demand Windows interpreter. Local folders retain their own Python.
 use crate::system::monitoring;
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     ffi::OsString,
+    fs,
     os::windows::process::CommandExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
 };
 use tauri::ipc::Channel;
-
 static PREPARING: Mutex<()> = Mutex::new(());
-
+pub const VERSION: &str = "3.13.13";
+const PY_URL: &str = "https://www.python.org/ftp/python/3.13.13/python-3.13.13-embed-amd64.zip";
+const PY_HASH: &str = "8766a8775746235e23cf5aee5027ab1060bb981d93110577adcf3508aa0cbd55";
+const PIP_URL:&str="https://files.pythonhosted.org/packages/de/f0/c81e05b613866b76d2d1066490adf1a3dbc4ee9d9c839961c3fc8a6997af/pip-26.0.1-py3-none-any.whl";
+const PIP_HASH: &str = "bdb1b08f4274833d62c1aa29e20907365a2ceb950410df15fc9521bad440122b";
 pub fn python() -> OsString {
-    if let Some(name) = std::env::var_os("SCREENHUD_PYTHON") {
-        return name;
-    }
-    let saved = monitoring::data_dir().join("python-path");
-    if let Ok(path) = std::fs::read_to_string(saved) {
-        if Path::new(path.trim()).is_file() {
-            return path.trim().into();
-        }
-    }
-    "python".into()
+    std::env::var_os("SCREENHUD_PYTHON").unwrap_or_else(|| "python".into())
+}
+fn root() -> PathBuf {
+    monitoring::data_dir().join("runtime")
+}
+fn base() -> PathBuf {
+    root().join(VERSION)
+}
+fn exe() -> PathBuf {
+    base().join("python.exe")
+}
+pub fn installed() -> bool {
+    [
+        "python.exe",
+        "python313.dll",
+        "python313._pth",
+        "python313.zip",
+        ".generation",
+    ]
+    .iter()
+    .all(|f| base().join(f).is_file())
+}
+pub fn environment(path: &Path, digest: &str) -> PathBuf {
+    path.with_file_name("envs").join(digest).join(VERSION)
+}
+pub fn needs_setup(p: &super::Plugin) -> bool {
+    p.spec.runtime != "html"
+        && p.digest.as_ref().is_some_and(|d| {
+            !installed()
+                || !p.spec.dependencies.is_empty()
+                    && (!environment(&p.path, d).join(".dependencies").is_file()
+                        || !environment(&p.path, d).join("wheels").is_dir())
+        })
 }
 fn command(name: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut cmd = Command::new(name);
@@ -31,7 +59,7 @@ fn command(name: impl AsRef<std::ffi::OsStr>) -> Command {
     cmd
 }
 pub fn broker(digest: &str, target: &Path) -> Command {
-    let mut cmd = command(python());
+    let mut cmd = command(exe());
     cmd.args([
         "-I",
         "-S",
@@ -46,73 +74,10 @@ pub fn broker(digest: &str, target: &Path) -> Command {
     .arg(target);
     cmd
 }
-fn check() -> Value {
-    let python = command(python())
-        .args(["-I", "-S", "-c", "import sys;print(sys.version.split()[0])"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
-    let uv = command("uv")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success());
-    json!({"python":python,"uv":uv})
-}
-
-fn prepare(
-    action: &str,
-    info: Option<(String, String)>,
-    progress: Channel<String>,
-) -> Result<Value> {
-    if action == "check" {
-        return Ok(check());
+pub fn validate_wheels(requirements: &[String]) -> Result<()> {
+    if requirements.is_empty() {
+        return Ok(());
     }
-    let _lock = PREPARING
-        .try_lock()
-        .map_err(|_| anyhow::anyhow!("Runtime setup already in progress"))?;
-    let step = |s: &str| {
-        let _ = progress.send(s.to_string());
-    };
-    if action == "download" {
-        ensure!(
-            check()["python"].is_null() && std::env::var_os("SCREENHUD_PYTHON").is_none(),
-            "Check SCREENHUD_PYTHON first"
-        );
-        step("Downloading Python 3.12 via uv");
-        let managed = monitoring::data_dir().join("python");
-        let installed = command("uv")
-            .args(["python", "install", "3.12"])
-            .env("UV_PYTHON_INSTALL_DIR", &managed)
-            .env("UV_PYTHON_BIN_DIR", managed.join("bin"))
-            .output()?;
-        ensure!(
-            installed.status.success(),
-            "uv could not download Python 3.12"
-        );
-        let found = command("uv")
-            .args(["python", "find", "--managed-python", "3.12"])
-            .env("UV_PYTHON_INSTALL_DIR", &managed)
-            .output()?;
-        ensure!(found.status.success(), "uv could not download Python 3.12");
-        let path = String::from_utf8(found.stdout)?;
-        ensure!(
-            Path::new(path.trim()).is_absolute() && Path::new(path.trim()).is_file(),
-            "Invalid interpreter"
-        );
-        std::fs::write(monitoring::data_dir().join("python-path"), path.trim())?;
-        return Ok(check());
-    }
-    ensure!(action == "prepare", "Unknown runtime operation");
-    let (id, digest) = info.ok_or_else(|| anyhow::anyhow!("Select an installed Python package"))?;
-    super::packages::check_id(&id)?;
-    let dir = monitoring::data_dir().join("packages");
-    let p = super::packages::load(&dir.join(format!("pkg-{id}.json")))?;
-    ensure!(
-        p.digest.as_ref() == Some(&digest) && p.spec.runtime != "html",
-        "Package changed or does not need Python"
-    );
-    let requirements = &p.spec.dependencies;
     let pinned = regex::Regex::new(
         r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*==[0-9][a-zA-Z0-9.+_!-]* --hash=sha256:[0-9a-f]{64}$",
     )?;
@@ -121,9 +86,179 @@ fn prepare(
             && requirements
                 .iter()
                 .all(|r| r.len() < 320 && pinned.is_match(r)),
-        "Requires exact versions and SHA-256 hashes. Check the package manifest."
+        "Package requires exact versions and SHA-256 hashes"
     );
-    let target = dir.join("envs").join(&digest).join("container");
+    Ok(())
+}
+fn fetch(url: &str, hash: &str, dest: &Path) -> Result<()> {
+    let valid = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == hash;
+    if fs::read(dest).is_ok_and(|bytes| valid(&bytes)) {
+        return Ok(());
+    }
+    let bytes = tauri::async_runtime::block_on(async {
+        let mut response = reqwest::Client::builder()
+            .https_only(true)
+            .timeout(std::time::Duration::from_secs(150))
+            .build()?
+            .get(url)
+            .send()
+            .await?
+            .error_for_status()?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(
+                bytes.len() + chunk.len() <= 24 * 1024 * 1024,
+                "Runtime download too large"
+            );
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok::<_, anyhow::Error>(bytes)
+    })?;
+    ensure!(valid(&bytes), "Runtime checksum mismatch");
+    let tmp = dest.with_extension("partial");
+    fs::write(&tmp, bytes)?;
+    fs::rename(tmp, dest)?;
+    Ok(())
+}
+fn install() -> Result<()> {
+    ensure!(
+        cfg!(target_arch = "x86_64"),
+        "Managed Python requires Windows x64"
+    );
+    let root = root();
+    fs::create_dir_all(&root)?;
+    let archive = root.join("python-3.13.13.zip");
+    fetch(PY_URL, PY_HASH, &archive)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos()
+        .to_string();
+    let stage = root.join(format!("stage-{stamp}"));
+    let ps = PathBuf::from(
+        std::env::var_os("SystemRoot")
+            .ok_or_else(|| anyhow::anyhow!("Windows path unavailable"))?,
+    )
+    .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let status=command(ps).args(["-NoProfile","-NonInteractive","-Command",r#"$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:HUD_ARCHIVE,$env:HUD_STAGE)"#]).env("HUD_STAGE",&stage).env("HUD_ARCHIVE",archive).output()?;
+    ensure!(status.status.success(), "Failed to extract managed Python");
+    ensure!(
+        command(stage.join("python.exe"))
+            .args([
+                "-I",
+                "-S",
+                "-c",
+                "import ctypes,json,sys;assert sys.version_info[:3]==(3,13,13)"
+            ])
+            .output()?
+            .status
+            .success(),
+        "Managed interpreter failed its startup check"
+    );
+    fs::write(stage.join(".generation"), &stamp)?;
+    let old = root.join(format!("previous-{stamp}"));
+    if base().exists() {
+        fs::rename(base(), &old)?
+    }
+    if let Err(e) = fs::rename(&stage, base()) {
+        if old.exists() {
+            let _ = fs::rename(old, base());
+        }
+        return Err(e.into());
+    }
+    if old.exists() {
+        let _ = fs::remove_dir_all(old);
+    }
+    Ok(())
+}
+fn size(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    use std::os::windows::fs::MetadataExt;
+    if meta.file_attributes() & 0x400 != 0 {
+        return 0;
+    }
+    if meta.is_dir() {
+        fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| size(&e.path()))
+            .sum()
+    } else {
+        meta.len()
+    }
+}
+fn info() -> Value {
+    let python = if installed() { Some(VERSION) } else { None };
+    let generation = fs::read(base().join(".generation")).ok();
+    let envs = monitoring::data_dir().join("packages/envs");
+    let envs:Vec<_>=fs::read_dir(envs).into_iter().flatten().flatten().filter_map(|e|{
+  let name=e.file_name().into_string().ok()?;
+  if !digest_ok(&name)||!e.file_type().ok()?.is_dir(){return None}
+  Some(json!({"digest":name,"bytes":size(&e.path()),"ready":generation.is_some() && fs::read(e.path().join(VERSION).join(".ready")).ok()==generation}))
+ }).collect();
+    json!({"python":python,"version":VERSION,"bytes":size(&root()),"envs":envs})
+}
+fn digest_ok(d: &str) -> bool {
+    d.len() == 64
+        && d.bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+fn prepare(
+    action: &str,
+    info_arg: Option<(String, String)>,
+    progress: Channel<String>,
+) -> Result<Value> {
+    if action == "check" {
+        return Ok(info());
+    }
+    let _lock = PREPARING
+        .try_lock()
+        .map_err(|_| anyhow::anyhow!("Runtime setup already in progress"))?;
+    let step = |s: &str| {
+        let _ = progress.send(s.to_string());
+    };
+    if action == "download" {
+        step("Downloading managed Python");
+        install()?;
+        return Ok(info());
+    }
+    let (id, digest) = info_arg.ok_or_else(|| anyhow::anyhow!("Select a package"))?;
+    ensure!(digest_ok(&digest), "Invalid digest");
+    let dir = monitoring::data_dir().join("packages");
+    if action == "remove" {
+        let path = dir.join("envs").join(&digest);
+        ensure!(
+            path.symlink_metadata()?.file_type().is_dir(),
+            "Invalid environment"
+        );
+        if installed() && path.join(VERSION).join(".ready").exists() {
+            ensure!(
+                broker(&digest, &path)
+                    .args(["--remove", "-"])
+                    .output()?
+                    .status
+                    .success(),
+                "Stop the worker before cleanup"
+            );
+        }
+        fs::remove_dir_all(path)?;
+        return Ok(info());
+    }
+    ensure!(
+        action == "prepare" && installed(),
+        "Install managed Python first"
+    );
+    super::packages::check_id(&id)?;
+    let p = super::packages::load(&dir.join(format!("pkg-{id}.json")))?;
+    ensure!(
+        p.digest.as_ref() == Some(&digest) && p.spec.runtime != "html",
+        "Package changed or does not need Python"
+    );
+    let requirements = &p.spec.dependencies;
+    validate_wheels(requirements)?;
+    let target = environment(&p.path, &digest);
     step("Preparing Windows AppContainer");
     ensure!(
         broker(&digest, &target)
@@ -131,46 +266,33 @@ fn prepare(
             .output()?
             .status
             .success(),
-        "Could not prepare Windows AppContainer. Check Python and disk space."
+        "Could not prepare Windows AppContainer"
     );
-    if !requirements.is_empty() && !target.join(".dependencies").is_file() {
+    if !requirements.is_empty() {
         step("Downloading and verifying pinned wheels");
+        let pip = root().join("pip-26.0.1.whl");
+        fetch(PIP_URL, PIP_HASH, &pip)?;
         let req = target.join("locked.txt");
-        std::fs::write(&req, requirements.join("\n"))?;
-        let wheels = target.join("Lib/site-packages");
-        std::fs::create_dir_all(&wheels)?;
-        let result = command(python())
-            .args([
-                "-I",
-                "-m",
-                "pip",
-                "--isolated",
-                "--disable-pip-version-check",
-                "install",
-                "--no-input",
-                "--only-binary=:all:",
-                "--no-deps",
-                "--require-hashes",
-                "--timeout",
-                "20",
-                "--retries",
-                "1",
-                "--target",
-            ])
-            .arg(&wheels)
-            .arg("-r")
-            .arg(&req)
-            .output()?;
+        fs::write(&req, requirements.join("\n"))?;
+        let wheels = target.join("wheels");
+        let staging = target.join("staging");
+        if staging.exists() {
+            fs::remove_dir_all(&staging)?;
+        }
+        let result=command(exe()).args(["-I","-S","-c","import sys,runpy;sys.path.insert(0,sys.argv.pop(1));runpy.run_module('pip',run_name='__main__')"]).arg(pip).args(["--isolated","--disable-pip-version-check","install","--no-input","--only-binary=:all:","--no-deps","--require-hashes","--timeout","20","--retries","1","--target"]).arg(&staging).arg("-r").arg(&req).output()?;
         ensure!(
             result.status.success(),
             "Wheel setup failed. Check hashes, network and Python compatibility."
         );
-        std::fs::write(target.join(".dependencies"), "ready")?;
+        if wheels.exists() {
+            fs::remove_dir_all(&wheels)?;
+        }
+        fs::rename(staging, wheels)?;
+        fs::write(target.join(".dependencies"), "ready")?;
     }
     step("Runtime ready");
-    Ok(check())
+    Ok(info())
 }
-
 #[tauri::command]
 pub async fn runtime(
     window: tauri::WebviewWindow,
@@ -181,12 +303,16 @@ pub async fn runtime(
     if window.label() != "main" {
         return Err("Main window required".into());
     }
-    if let Some((id, digest)) = &info {
-        monitoring::request(json!({"op":"runtime_check","plugin":id,"digest":digest})).await?;
+    let mutating = action != "check";
+    if mutating {
+        monitoring::request(json!({"op":"runtime_check","action":action,"plugin":info.as_ref().map(|i|&i.0),"digest":info.as_ref().map(|i|&i.1)})).await?;
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         prepare(&action, info, progress).map_err(|e| e.to_string())
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await;
+    if mutating {
+        let _ = monitoring::request(json!({"op":"runtime_done"})).await;
+    }
+    result.map_err(|e| e.to_string())?
 }
