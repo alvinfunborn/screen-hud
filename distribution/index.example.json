@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "id": "org.screenhud.crosshair",
+      "title": "Custom crosshair",
+      "version": "1.0.0",
+      "api": 1,
+      "runtime": "html",
+      "repository": "alvinfunborn/screen-hud-plugins",
+      "sha256": "2d38dba7fbf6eeade333550e6c4d344cba0f044c7fcced5f6dad5637acaa6036",
+      "publisher": "52cf77e91906a49739c867fbdaf69ee160e1d87ebaf7d9e0f3226b361758bdb9"
+    },
+    {
+      "id": "org.screenhud.focusring",
+      "title": "Focus ring",
+      "version": "1.0.0",
+      "api": 1,
+      "runtime": "html",
+      "repository": "alvinfunborn/screen-hud-plugins",
+      "sha256": "f31fb028ebee8a7e89de36dc00ec08e47d7765e36e3d27d9ffed084e952663cd",
+      "publisher": "52cf77e91906a49739c867fbdaf69ee160e1d87ebaf7d9e0f3226b361758bdb9"
+    },
+    {
+      "id": "org.screenhud.alignment",
+      "title": "Alignment guides",
+      "version": "1.0.0",
+      "api": 1,
+      "runtime": "html",
+      "repository": "alvinfunborn/screen-hud-plugins",
+      "sha256": "dd235a3043f6884ea6b07b7f625ebdf7ff316e9cad1f34396b8b2504fd8a282b",
+      "publisher": "52cf77e91906a49739c867fbdaf69ee160e1d87ebaf7d9e0f3226b361758bdb9"
+    }
+  ],
+  "sequence": 1,
+  "revoked": []
+}

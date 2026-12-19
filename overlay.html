@@ -1,29 +1,15 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-    <meta charset="utf-8">
-    <title>Overlay</title>
-    <style>
-        body {
-            margin: 0;
-            padding: 20px;
-            background: transparent;
-            color: white;
-            font-family: Arial, sans-serif;
-            text-align: center;
-        }
-        .loading {
-            background: rgba(0, 0, 0, 0.7);
-            padding: 20px;
-            border-radius: 10px;
-            display: inline-block;
-        }
-    </style>
+<meta charset="utf-8">
+<title>Screen HUD · Overlay</title>
+<style>
+  html,body,iframe,.layer { background:transparent; margin:0; border:0; width:100%; height:100%; overflow:hidden; pointer-events:none }
+  .layer,iframe,.item { position:absolute; inset:0; }
+  .item { inset:auto; box-sizing:border-box; font:600 20px/1.4 "Segoe UI",sans-serif }
+  .text { white-space:pre-wrap; overflow-wrap:anywhere; max-width:100%; background:#101418d9; padding:5px 10px; border-radius:6px }
+  .box { border:2px solid }
+</style>
 </head>
-<body>
-    <div class="loading">
-        <h3>Loading Overlay...</h3>
-        <p>Please wait while the overlay is being configured.</p>
-    </div>
-</body>
+<body><script type="module" src="/src/overlay.ts"></script></body>
 </html>

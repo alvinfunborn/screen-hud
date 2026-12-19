@@ -1,0 +1,4 @@
+interface:
+  display_name: "Screen HUD"
+  short_description: "开发和验证 Screen HUD 插件，管理获准实例与图层"
+  default_prompt: "用 $screen-hud 创建一个无截图的倒计时图层，并用合成输入验证。"

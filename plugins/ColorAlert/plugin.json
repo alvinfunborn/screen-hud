@@ -1,0 +1,19 @@
+{
+  "api": 1,
+  "version": "1.0.0",
+  "description": "Report changes in the brightness of the center pixel",
+  "input": "region",
+  "output": "events",
+  "trigger": "timer",
+  "interval": 1500,
+  "network": [],
+  "files": [],
+  "dependencies": [],
+  "options": {
+    "threshold": [
+      "128",
+      "64",
+      "192"
+    ]
+  }
+}

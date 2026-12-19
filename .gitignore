@@ -38,3 +38,13 @@ build/
 **/node_modules
 **/.cursorindexingignore
 **/.serena
+__pycache__/
+*.pyc
+.venv/
+/packages/
+/plugins/**/known_faces/*
+!/plugins/**/known_faces/README.md
+/.local-repos/
+
+/catalog/
+*.dpapi

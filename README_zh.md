@@ -1,445 +1,92 @@
 # Screen HUD
 
-> 实时屏幕监控与插件化扩展的桌面HUD工具
-> 基于 Tauri + React + Rust，集成 Python 插件系统，支持多显示器与高性能渲染
+[English](README.md) · [SDK 与 MCP](docs/sdk.md) · [宿主设计](docs/host-design.md) · [插件场景](docs/plugin-scenarios.md)
 
----
+Windows 桌面增强工具。把需要的插件添加到场景，每个实例独立设置输入、输出和运行节奏。主屏可以同时显示时钟和视觉标记，副屏可以只接收结果。没有像素订阅时不截屏。
 
-## 👥 使用指南
+![双屏控制台，演示数据](docs/control-panel.png)
 
-### 需求场景
+## 第一次运行
 
-- **实时屏幕监控和分析**：实时监控屏幕内容，分析并显示HUD覆盖层
-- **多显示器支持**：支持多显示器独立渲染
-- **插件化扩展**：通过插件扩展功能
+使用 Windows 10/11 和 WebView2。纯 HTML 插件无需安装 Python。运行 Python 插件和 SDK 命令时推荐 Python 3.12，标准库示例也在 3.13 上验证过。可执行文件旁放置 `plugins/` 和可选的 `config.toml`。便携包解压后运行 `screen-hud.exe`。也可查看 [Releases](https://github.com/alvinfunborn/screen-hud/releases)，旧版本的界面和插件协议可能不同。
 
-![app](./docs/app.png)
+**第一次试用**　打开 **发现与安装 → Custom crosshair → 查看详情 → 安装 → 添加到场景**。拖动滑杆、调色或关闭阴影，预览会随之变化。点 **添加并启动** 显示到桌面。实例右侧滑杆按钮可重新打开设置，**保存并应用** 应用修改。关闭对话框会放弃本次编辑。
 
-![app](./docs/plugin.png)
+![插件设置与预览，演示数据](docs/customize.png)
 
-![demo](./docs/demo.gif)
+插件库包含准星、聚焦圆环和对齐线三个可离线安装的 HTML 插件。安装其他作者分享的文件，选择 **导入 .hudplugin**，核对来源、版本和权限。更新前先停止相应实例，导入同 ID 的更高版本。在 **已安装** 内可切换到上一版或卸载，场景配置保留。校验和无法证明作者身份，只运行可信的代码。
 
-### 核心特性
+**开发插件**　使用 `python sdk/hud.py new plugins/Badge --runtime html --id studio.example.badge` 生成可运行的 HTML 和设置清单。通过 `python sdk/hud.py pack plugins/Badge` 生成可分享的文件。详见 [SDK](docs/sdk.md)。
 
-- **插件化架构**：
-  - 支持自定义 Python 插件开发
-- **多显示器支持**：
-- **实时处理**：
-  - 低延迟屏幕截图
-  - 可配置轮询间隔
-- **安全性**：
-  - 开源可审计
-  - 本地处理，无网络连接
+在 **发现与安装 → GitHub → 连接** 获取[官方签名索引](https://github.com/alvinfunborn/screen-hud-registry)和撤回记录。选择 **下载并检查** 可查看发布者和版本，然后决定是否安装。也可从[发布仓](https://github.com/alvinfunborn/screen-hud-plugins/releases)下载文件。详见[宿主评审和三仓状态](docs/host-review.md)。
 
-### 插件列表
+## 更多桌面操作
 
-#### 🎭 [FaceRecognition](plugins/FaceRecognition/README_zh.md) - 人脸识别插件
-- 基于 insightface 的高精度人脸检测和识别并打码
-- 支持已知人脸库和实时识别
-- GPU/CPU 自适应加速
+左下角 **设置** 可切换中英文并按需启用快捷键。`Ctrl+Alt+H` 隐藏或显示全部图层，`Ctrl+Alt+N` 切换到下一场景并停止当前输入，`Ctrl+Alt+X` 全部停止。选中运行中图层左侧的定位按钮，点 **在桌面上移动**，拖动到目标位置后松开。右键或 Esc 可取消。**活动与诊断** 支持导出不含图像、事件内容、实例名和设置的计数报告。
 
-#### 🖼️ [FaceMask](plugins/FaceMask/README_zh.md) - 人脸马赛克插件  
-- 使用 OpenCV 进行实时人脸检测并打码
+1. 从左侧选 **Clock**，选择目标显示器与位置，点击 **添加并启动**。这里不需要截图。再次添加时，名称会自动编号，无输入的 Python 图层会优先选用空闲锚点。已有场景的位置保持不变。
+2. 添加 **InspectPoint**，选择来源屏幕，点 **Select on screen** 在实际桌面上拖选或单击取一个像素。可右键或点击 **Cancel** 取消。也可在示意图拖选或填写物理坐标。检查读取和输出位置，启动后点击 **Run once** 查看中心点颜色。框选本身和手动模式空闲时均不采集。
+3. 点击显示器过滤关联实例。点实例右侧的 **…** 复制、编辑、移动图层或删除。**Position layer** 可拖动锚点，Esc 放弃修改。列表上方的图层显示在前。
+4. 隐藏只改变可见性。暂停撤销输入并清屏，空闲实例可以保留进程。停止释放实例并撤销授权。**Stop all** 停止当前场景，保留设置。
+5. 顶部场景菜单可创建、改名和删除场景。切换场景会停止上一组实例。**Start scene** 审核后启动当前场景。布局变化会暂停受影响的实例，检查位置后重新绑定。
 
-#### 🚀 [HelloWorld](plugins/HelloWorld/README_zh.md) - 示例插件
-- 简单的文本显示示例
-- 完整的标准化接口实现
+最小化后可以从系统托盘重新打开主窗口或停止所有输入和图层。关闭主窗口会退出。缺失的插件点 **Restore** 恢复，失效的设置或显示器绑定点 **Fix settings**。启动场景时可跳过暂时不可用的实例。
 
-### 安装与运行
+保存时保留上一份有效配置 `scenes.bak`。损坏文件在下一次保存前会另存为 `scenes.damaged-*.json`。场景保存在 `%LOCALAPPDATA%\ScreenHUD\scenes.json`。重新打开应用保留配置，不会自动运行插件。可用环境变量 `SCREENHUD_HOME` 单独指定目录。插件库支持按名称或描述搜索。文件夹按钮可打开插件目录，刷新按钮重新扫描。跳过的插件可在 **See details** 查看原因。修改插件后重新扫描并重启对应实例。点击 **Activity** 查看处理延迟、采集次数和最近事件。
 
-#### 方式一：直接下载运行（推荐）
+## 插件
 
-1. 前往[Releases页面](https://github.com/alvinfunborn/screen-hud/releases)下载发布包，解压到任意目录
-2. 确保目录结构如下：
-   ```
-   your-directory/
-   ├── screen-hud.exe
-   ├── config.toml
-   └── plugins/
-       ├── HelloWorld/
-       │   ├── screen_hud.html
-       │   ├── screen_hud.py
-       │   └── README.md
-       ├── FaceMask/
-       │   ├── screen_hud.html
-       │   ├── screen_hud.py
-       │   └── README.md
-       └── FaceRecognition/
-           ├── screen_hud.html
-           ├── screen_hud.py
-           ├── README.md
-           └── known_faces/
-               ├── 张三/
-               │   ├── photo1.jpg
-               │   └── photo2.jpg
-               └── 李四/
-                   ├── photo1.jpg
-                   └── photo2.jpg
-   ```
-3. 双击 `screen-hud.exe` 运行
+| 插件 | 用途 |
+| --- | --- |
+| [Clock](plugins/Clock/screen_hud.py) | 12/24 小时时钟，不需要像素 |
+| [ColorAlert](plugins/ColorAlert/screen_hud.py) | 检查选区中心点明暗变化，发控制台事件 |
+| [InspectPoint](plugins/InspectPoint/screen_hud.py) | 手动取色，短时显示十六进制颜色 |
+| [RegionProbe](plugins/RegionProbe/screen_hud.py) | 在选区采样并标出最亮的点 |
+| [HelloWorld](plugins/HelloWorld/README_zh.md) | 旧版 Python + HTML 消息示例 |
+| [FaceMask](plugins/FaceMask/README_zh.md) | 使用 OpenCV 4.x 检测并遮罩人脸。已有 OpenCV 5 的环境请另选安装了 `opencv-python-headless>=4.8,<5`、NumPy 和 Pillow 的解释器 |
+| [FaceRecognition](plugins/FaceRecognition/README_zh.md) | 基于 InsightFace 的识别和跟踪，依赖模型和本地人脸库 |
 
-**环境要求**：
-- **Windows 10/11** - 当前支持平台
-- **Python 3.8+** - 插件运行环境（首次启动会自动检测）
-- **WebView2** - 运行时（Windows 10/11 通常已预装）
+只运行可信插件。发现插件时只读文件，启动时才导入 Python。安装包中的 Python 进程运行在 Windows AppContainer 中，不授予网络能力。本地开发目录和旧版 Python 仍可访问当前用户的文件和网络。权限声明由插件作者提供。旧插件可能安装依赖或向远端发送画面。宿主先采集整屏，再向选区插件交付裁剪结果。桌面图层默认尝试从捕获中排除，本机可见的遮罩不保证出现在录屏和共享画面中。
 
-**环境管理架构**：
-- **Rust端负责**：应用启动时自动检测并安装系统Python和pip
-- **插件端负责**：只需要初始化自己的包依赖（如OpenCV、numpy等）
-- **智能降级**：优先使用系统包，系统包不可用时才创建虚拟环境
+MCP 默认关闭。启用后同一用户下的本地程序可读取状态与事件、控制已批准的实例、显示短时标注。[接入方法和权限](docs/sdk.md#mcp-接入)
 
-首启会自动：
-- 检测系统 Python；若不可用则创建 venv 并安装依赖
-- 后续启动会先验证 venv 依赖是否齐全，齐全则跳过安装
+## 开发与验证
 
-#### 方式二：源码编译运行
+安装 Node.js、Rust MSVC 工具链和 Visual Studio C++ 构建工具。开发时在仓库根目录执行。
 
-```bash
-# 克隆仓库
-git clone https://github.com/your-username/screen-hud.git
-cd screen-hud
-
-# 安装前端依赖
-npm install
-
-# 开发模式启动
+```powershell
+npm ci
 npm run tauri dev
 ```
 
-**前置要求**：
-- **Node.js 18+** - 前端开发环境
-- **Rust 1.70+** - Tauri 后端编译
-- **Python 3.8+** - 插件运行环境
-- **Windows 10/11** - 当前支持平台
+默认用 PATH 上的 `python`。可在启动应用前指定 `$env:SCREENHUD_PYTHON = "C:\path\to\python.exe"`。在 **设置** 中检查运行环境。如果没有 Python 且已安装 uv，可以主动下载 Python 3.12。新插件用 `python sdk/hud.py new plugins/MyPlugin` 创建。[插件协议、离线回放与旧版兼容](docs/sdk.md)
 
-**构建发布版本**：
-```bash
-# 构建前端
-npm run build
-
-# 构建 Tauri 应用
-npm run tauri build
+```powershell
+npm run test:ui
+python tests/sdk_smoke.py
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib
+npm run tauri build -- --no-bundle
 ```
 
-### 使用说明
+前端测试使用本机 Edge 和模拟显示器。Rust 测试使用合成帧、真实 Python 子进程和模拟图层。原生联调另需 uv，关闭正在运行的 Screen HUD，确保 1420 端口空闲，执行以下命令。测试使用临时场景目录，短暂显示两个时钟，执行一次 8×8 选区采集并验证 MCP。不会保存截图。
 
-#### 基本使用流程
-1. **启动应用**：双击 `screen-hud.exe` 启动应用
-2. **等待初始化**：应用会自动初始化所有插件
-3. **选择插件**：在主界面选择要使用的插件
-4. **选择显示器**：选择要监控的显示器
-5. **启动监控**：点击启动按钮开始监控
-6. **查看效果**：在选定的显示器上查看插件效果
+```powershell
+npm run build
+cargo build --manifest-path src-tauri/Cargo.toml --locked
+python tests/native_smoke.py
+```
 
-#### 插件配置
-- **FaceRecognition**：在 `plugins/FaceRecognition/known_faces/` 目录下添加已知人脸照片
-- **FaceMask**：无需额外配置，开箱即用
-- **HelloWorld**：无需额外配置，适合测试和学习
+执行 `python sdk/portable.py` 生成便携包，包内只包含指定的插件文件和示例配置。发布版位于 `src-tauri/target/release/screen-hud.exe`，分发时携带所选插件目录。请勿打包个人的模型缓存、照片、环境密钥或开发用配置。
 
-#### 配置选项
-在 `config.toml` 中可以调整以下参数：
+可选的 `config.toml` 示例
+
 ```toml
 [monitoring]
-interval = 8               # 检测间隔(ms)
-capture_scale = 1.0        # 截图下采样倍率
+interval = 16
+capture_scale = 1.0
 
 [system]
-log_level = "info"        # 日志级别
+log_level = "info"
 ```
 
-## 👨‍💻 开发指南
-
-### 插件架构
-
-#### 插件架构概述
-Screen HUD 采用插件化架构，每个插件包含以下组件：
-- **Python 后端**：处理截图数据，实现核心逻辑
-- **HTML 前端**：渲染插件输出，显示在屏幕上
-
-#### 环境管理架构
-- **Rust端职责**：
-  - 应用启动时自动检测系统Python和pip可用性
-  - 如果系统Python/pip不可用，自动安装ensurepip
-  - 为插件提供稳定的Python运行环境
-- **插件端职责**：
-  - 只需要在`plugin_init()`中初始化自己的包依赖
-  - 优先使用系统包，系统包不可用时才创建虚拟环境
-  - 专注于业务逻辑实现，无需关心Python环境管理
-
-#### 插件工作流程
-1. **应用启动**：预创建 overlay 窗口池
-2. **用户选择**：选择插件和显示器启动监控
-3. **独占监控**：自动停止同一显示器上的其他监控
-4. **加载插件**：从池中获取窗口并加载插件
-5. **数据处理**：插件处理截图数据并返回渲染信息
-6. **实时渲染**：前端实时渲染插件输出
-
-#### 插件结构
-```
-plugins/
-├── YourPlugin/
-│   ├── screen_hud.html    # HUD 显示页面
-│   ├── screen_hud.py      # Python 插件逻辑
-│   └── README.md          # 插件文档
-```
-
-### 标准化接口规范
-
-#### 必需接口
-- `plugin_init()`: 插件初始化，专注于包依赖安装和模型加载（Python环境由Rust端保证）
-- `plugin_ready()`: 检查插件是否就绪
-- `plugin_interval()`: 返回轮询间隔（毫秒）
-- `plugin_process(image_data)`: 处理截图数据
-- `plugin_cleanup()`: 插件清理和资源释放
-
-#### 可选接口
-- `plugin_info()`: 返回插件详细信息（JSON字符串）
-
-#### 前端通信机制
-
-##### Python到HTML的数据传递
-Python插件的 `plugin_process()` 返回值会**直接传递给HTML前端**，无需额外的序列化步骤：
-
-```python
-def plugin_process(image_data) -> str:
-    """处理截图数据，返回JSON字符串给前端"""
-    return json.dumps({
-        "type": "text",
-        "content": "Hello World!",
-        "position": {"x": 100, "y": 100},
-        "style": {"fontSize": 24, "color": "#FF0000"}
-    })
-```
-
-##### HTML前端消息接收
-HTML前端使用 `window.addEventListener` 监听来自Rust后端的消息：
-
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Plugin HUD</title>
-</head>
-<body>
-    <canvas id="canvas"></canvas>
-    
-    <script>
-        // 监听来自Rust后端的消息
-        window.addEventListener('message', function(event) {
-            const data = JSON.parse(event.data);
-            
-            // 处理插件返回的数据
-            if (data.type === 'text') {
-                renderText(data.content, data.position, data.style);
-            } else if (data.type === 'image') {
-                renderImage(data.src, data.position, data.angle);
-            }
-        });
-        
-        function renderText(content, position, style) {
-            const canvas = document.getElementById('canvas');
-            const ctx = canvas.getContext('2d');
-            
-            ctx.font = `${style.fontSize}px ${style.fontFamily || 'Arial'}`;
-            ctx.fillStyle = style.color;
-            ctx.fillText(content, position.x, position.y);
-        }
-    </script>
-</body>
-</html>
-```
-
-##### 为什么使用window.addEventListener而不是Tauri API？
-
-1. **Overlay窗口隔离**：Overlay窗口运行在独立的WebView2进程中，与主Tauri应用进程隔离
-2. **解耦设计**：插件前端与主应用解耦，独立运行，安全稳定，不影响主窗口
-
-#### 完整开发示例
-
-##### Python后端 (screen_hud.py)
-```python
-import json
-
-class PluginState:
-    def __init__(self):
-        self.ready = False
-        self.message_count = 0
-
-_plugin_state = PluginState()
-
-def plugin_init() -> bool:
-    """插件初始化"""
-    _plugin_state.ready = True
-    return True
-
-def plugin_ready() -> bool:
-    """检查插件是否就绪"""
-    return _plugin_state.ready
-
-def plugin_interval() -> int:
-    """返回轮询间隔（毫秒）"""
-    return 1000
-
-def plugin_process(image_data) -> str:
-    """处理截图数据"""
-    _plugin_state.message_count += 1
-    return json.dumps({
-        "type": "text",
-        "content": f"Hello World! ({_plugin_state.message_count})",
-        "position": {"x": 100, "y": 100},
-        "style": {"fontSize": 24, "color": "#FF0000"}
-    })
-
-def plugin_cleanup() -> bool:
-    """插件清理"""
-    return True
-
-def plugin_info() -> str:
-    """返回插件信息"""
-    info = {
-        "name": "YourPlugin",
-        "version": "1.0.0",
-        "description": "插件描述",
-        "features": ["功能1", "功能2"],
-        "status": {"ready": _plugin_state.ready}
-    }
-    return json.dumps(info, ensure_ascii=False, indent=2)
-```
-
-##### HTML前端 (screen_hud.html)
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Plugin HUD</title>
-    <style>
-        body {
-            margin: 0;
-            padding: 0;
-            background: transparent;
-            overflow: hidden;
-        }
-        #canvas {
-            position: absolute;
-            top: 0;
-            left: 0;
-        }
-    </style>
-</head>
-<body>
-    <canvas id="canvas"></canvas>
-    
-    <script>
-        const canvas = document.getElementById('canvas');
-        const ctx = canvas.getContext('2d');
-        
-        // 设置画布大小
-        function resizeCanvas() {
-            canvas.width = window.innerWidth;
-            canvas.height = window.innerHeight;
-        }
-        
-        // 监听窗口大小变化
-        window.addEventListener('resize', resizeCanvas);
-        resizeCanvas();
-        
-        // 监听来自Rust后端的消息
-        window.addEventListener('message', function(event) {
-            const data = JSON.parse(event.data);
-            
-            // 清空画布
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            
-            // 处理插件返回的数据
-            if (data.type === 'text') {
-                renderText(data.content, data.position, data.style);
-            } else if (data.type === 'image') {
-                renderImage(data.src, data.position, data.angle);
-            }
-        });
-        
-        function renderText(content, position, style) {
-            ctx.font = `${style.fontSize}px ${style.fontFamily || 'Arial'}`;
-            ctx.fillStyle = style.color;
-            ctx.fillText(content, position.x, position.y);
-        }
-        
-        function renderImage(src, position, angle) {
-            const img = new Image();
-            img.onload = function() {
-                ctx.save();
-                ctx.translate(position.x, position.y);
-                ctx.rotate(angle * Math.PI / 180);
-                ctx.drawImage(img, -img.width/2, -img.height/2);
-                ctx.restore();
-            };
-            img.src = src;
-        }
-    </script>
-</body>
-</html>
-```
-
-### 开发步骤
-
-#### 1. 创建插件目录
-在 `plugins/` 目录下创建新文件夹，例如 `MyPlugin/`
-
-#### 2. 实现 Python 后端
-创建 `screen_hud.py` 文件，实现所有必需接口：
-- 使用 `PluginState` 类管理插件状态
-- 实现所有必需接口函数
-- 返回 JSON 格式的数据给前端
-
-#### 3. 创建 HTML 前端
-创建 `screen_hud.html` 文件：
-- 使用 `window.addEventListener('message')` 接收数据
-- 实现数据渲染逻辑
-- 处理不同类型的渲染需求
-
-### 调试与测试
-
-#### 日志配置
-在 `config.toml` 中配置 `log_level = "debug"` 可以启用详细日志：
-
-```toml
-[system]
-log_level = "debug"  # 可选: trace, debug, info, warn, error
-```
-
-**日志输出位置**：
-- **Rust后端日志**：输出到 `logs/` 目录下的日志文件
-- **前端控制台**：当 `log_level = "debug"` 时，会自动打开 `screen_hud.html` 的浏览器开发者工具控制台
-  - **原因**：HUD HTML是透明窗口且事件穿透，正常情况下无法手动打开控制台
-
-#### 调试方法
-1. **Python插件调试**：
-   ```python
-   def plugin_process(image_data) -> str:
-       print(f"[Plugin] Processing image: {len(image_data.get('data', []))} bytes")
-       # 处理逻辑...
-       result = {"type": "text", "content": "Debug info"}
-       print(f"[Plugin] Returning: {result}")
-       return json.dumps(result)
-   ```
-
-2. **HTML前端调试**：
-   ```javascript
-   window.addEventListener('message', function(event) {
-       console.log('Received data:', event.data);
-       const data = JSON.parse(event.data);
-       console.log('Parsed data:', data);
-       // 处理数据...
-   });
-   ```
-   **注意**：`console.log()` 输出只有在 `log_level = "debug"` 时才能在自动打开的控制台中看到
-
-#### 性能优化建议
-- 合理设置轮询间隔
-- 优化图像处理算法
-- 使用 GPU 加速（如果可用）
-- 避免不必要的资源占用
-
----
-
-**Screen HUD** - 强大的屏幕监控与插件化扩展平台 🚀
+`capture_scale` 设置新增实例的默认输入缩放，范围 0.1 到 1。`interval` 是旧插件没有提供轮询间隔时的后备值，单位毫秒。

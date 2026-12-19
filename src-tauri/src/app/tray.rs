@@ -1,60 +1,59 @@
-use log::info;
-use tauri::{image::Image, menu::{MenuBuilder, MenuItemBuilder}, tray::{TrayIconBuilder, TrayIconEvent}, AppHandle, Manager};
+use tauri::{
+    image::Image,
+    menu::{MenuBuilder, MenuItemBuilder},
+    tray::{TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager,
+};
 
-const SHOW_TRAY_ICON: bool = false;
-
-pub fn setup_tray(
-    app_handle: &AppHandle,
-) -> Result<(), Box<dyn std::error::Error>> {
-    if !SHOW_TRAY_ICON {
-        info!("[setup_tray] tray icon is not enabled");
-        return Ok(());
+pub(super) fn restore(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
     }
+}
 
-    let exit_item = MenuItemBuilder::with_id("exit", "Exit").build(app_handle)?;
-    let restart_item = MenuItemBuilder::with_id("restart", "Restart").build(app_handle)?;
-    let settings_item = MenuItemBuilder::with_id("settings", "Settings").build(app_handle)?;
-
-    let tray_menu = MenuBuilder::new(app_handle)
-        .item(&settings_item)
-        .item(&restart_item)
-        .item(&exit_item)
+pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+    let menu = MenuBuilder::new(app)
+        .item(&MenuItemBuilder::with_id("hud-open", "Open Screen HUD").build(app)?)
+        .item(&MenuItemBuilder::with_id("hud-hide", "Show / hide layers").build(app)?)
+        .item(&MenuItemBuilder::with_id("hud-stop", "Stop all layers and inputs").build(app)?)
+        .separator()
+        .item(&MenuItemBuilder::with_id("hud-exit", "Quit Screen HUD").build(app)?)
         .build()?;
-
-    let tray_icon = Image::from_bytes(include_bytes!("../../icons/icon.ico"))?;
-
-    let _tray_icon = TrayIconBuilder::new()
-        .menu(&tray_menu)
-        .on_menu_event(move |tray_handle, event| {
-            let app_handle = tray_handle.app_handle();
-            match event.id.as_ref() {
-                "exit" => {
-                    app_handle.exit(0);
+    TrayIconBuilder::new()
+        .tooltip("Screen HUD")
+        .menu(&menu)
+        .icon(Image::from_bytes(include_bytes!("../../icons/icon.ico"))?)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "hud-open" => restore(app),
+            "hud-hide" => super::shortcuts::dispatch("toggle_layers"),
+            "hud-stop" => {
+                tauri::async_runtime::spawn(async {
+                    if let Err(e) =
+                        crate::system::monitoring::request(serde_json::json!({"op":"stop_all"}))
+                            .await
+                    {
+                        log::warn!("Stop all failed: {e}");
+                    }
+                });
+            }
+            "hud-exit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: tauri::tray::MouseButton::Left,
+                    button_state: tauri::tray::MouseButtonState::Up,
+                    ..
                 }
-                "settings" => {
-                    let window = app_handle.get_webview_window("main").unwrap();
-                    window.show().unwrap();
-                    window.set_focus().unwrap();
-                }
-                "restart" => {
-                    app_handle.restart();
-                }
-                _ => {}
+            ) {
+                restore(tray.app_handle())
             }
         })
-        .icon(tray_icon)
-        .on_tray_icon_event(move |tray_handle, event| {
-            let app_handle = tray_handle.app_handle();
-            match event {
-                TrayIconEvent::DoubleClick { .. } => {
-                    let window = app_handle.get_webview_window("main").unwrap();
-                    window.show().unwrap();
-                    window.set_focus().unwrap();
-                }
-                _ => {}
-            }
-        })
-        .show_menu_on_left_click(true)
-        .build(app_handle)?;
+        .build(app)?;
     Ok(())
 }

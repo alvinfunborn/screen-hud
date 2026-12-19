@@ -1,5 +1,5 @@
-use std::panic;
 use log::error;
+use std::panic;
 use tauri::{Emitter, Manager};
 
 pub fn setup_panic_handler(app_handle: tauri::AppHandle) {
@@ -25,7 +25,9 @@ pub fn setup_panic_handler(app_handle: tauri::AppHandle) {
         error!("{}", error_info);
 
         // 发送错误到前端
-        let window = app_handle.get_webview_window("main").unwrap();
+        let Some(window) = app_handle.get_webview_window("main") else {
+            return;
+        };
         window.emit("rust-panic", error_info).unwrap_or_else(|e| {
             error!(
                 "[setup_panic_handler] send panic info to frontend failed: {}",

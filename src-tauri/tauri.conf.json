@@ -16,22 +16,10 @@
         "resizable": true,
         "decorations": false,
         "title": "screen-hud",
-        "width": 700,
-        "height": 400
-      },
-      {
-        "label": "overlay_template",
-        "fullscreen": false,
-        "resizable": false,
-        "decorations": false,
-        "title": "Overlay",
-        "width": 1920,
-        "height": 1080,
-        "transparent": true,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "visible": false,
-        "url": "overlay.html"
+        "width": 1020,
+        "height": 660,
+        "minWidth": 750,
+        "minHeight": 500
       }
     ]
   },
