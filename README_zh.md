@@ -6,6 +6,12 @@ Windows 桌面增强工具。把需要的插件添加到场景，每个实例独
 
 ![双屏控制台，演示数据](docs/control-panel.png)
 
+## 下载 1.0
+
+从 [GitHub Releases](https://github.com/alvinfunborn/screen-hud/releases/latest) 获取免费的 Windows x64 [安装包](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/screen-hud_1.0.0_x64-setup.exe) 或 [便携版](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/ScreenHUD-1.0.0-windows-x64.zip)。宿主采用 [MIT 许可](LICENSE)，允许商用、修改和再分发，请保留版权和许可声明。第三方插件各自授权。
+
+想让不同应用使用各自的 HUD，在「管理场景」为场景绑定应用，审核并开启自动切换。切出时会停止该场景。可在「移动图层」中拖动定位、缩放并调整前后顺序。游戏建议使用无边框全屏。[全屏与录制实测](docs/windows-compatibility.md)
+
 ## 第一次运行
 
 使用 Windows 10/11 x64 和 WebView2。便携包解压后运行 `screen-hud.exe`，也可以使用当前用户安装包。HTML 插件无需 Python。打包的 Python 插件可按需在设置里下载托管解释器。默认不加载开发目录。[桌面使用指南](docs/windows.md) · [历史版本](https://github.com/alvinfunborn/screen-hud/releases)

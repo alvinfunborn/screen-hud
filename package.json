@@ -1,7 +1,8 @@
 {
   "name": "screen-hud",
   "private": true,
-  "version": "0.2.1",
+  "license": "MIT",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,6 +1,7 @@
 [package]
 name = "screen-hud"
-version = "0.2.1"
+version = "1.0.0"
+license = "MIT"
 description = "Screen HUD desktop overlay host"
 authors = ["Screen HUD"]
 edition = "2021"

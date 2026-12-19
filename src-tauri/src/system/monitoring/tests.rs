@@ -56,6 +56,37 @@ fn config(p: &Plugin) -> Instance {
             .collect(),
     }
 }
+#[test]
+fn upgrade_previous_scene_preserves_layout_settings_and_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("library.json");
+    let p = plugin("Clock");
+    let mut lib = Library {
+        next: 2,
+        ..Library::default()
+    };
+    lib.edit().push(config(&p));
+    let mut old = json!(lib);
+    let instance = &mut old["scenes"][0]["instances"][0];
+    instance.as_object_mut().unwrap().remove("zoom");
+    instance["x"] = json!(37);
+    let bytes = serde_json::to_vec(&old).unwrap();
+    std::fs::write(&file, &bytes).unwrap();
+    let (mut upgrade, warning) = Library::open(&file).unwrap();
+    assert!(warning.is_none());
+    assert!(upgrade.scenes[0].application.is_none());
+    let c = &mut upgrade.edit()[0];
+    assert_eq!((c.x, c.zoom), (37, 100));
+    assert_eq!(c.settings, lib.get(1).unwrap().settings);
+    c.zoom = 301;
+    assert!(c.validate(&p.spec, &[m()]).is_err());
+    c.zoom = 155;
+    c.validate(&p.spec, &[m()]).unwrap();
+    upgrade.save(&file).unwrap();
+    assert_eq!(Library::load(&file).unwrap().get(1).unwrap().zoom, 155);
+    assert_eq!(std::fs::read(file.with_extension("bak")).unwrap(), bytes);
+}
+
 fn ready(name: &str, id: u64) -> Session {
     let p = plugin(name);
     let c = config(&p);

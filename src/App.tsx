@@ -700,7 +700,7 @@ function App() {
               {d.desktop?.developer &&
                 plugin?.api === 1 &&
                 !plugin.digest &&
-                live(c.id) &&
+                state(c.id).state === "running" &&
                 !d.following && (
                   <div className="permissions">
                     <label className="setting-row">

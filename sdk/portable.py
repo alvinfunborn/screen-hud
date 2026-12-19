@@ -19,6 +19,7 @@ def main():
     prefix = f"ScreenHUD-{version}"
     output = BUILD / f"{prefix}-windows-x64.zip"
     files = {f"{prefix}/screen-hud.exe": BUILD / "screen-hud.exe",
+             f"{prefix}/LICENSE": ROOT / "LICENSE",
              f"{prefix}/README.md": ROOT / "docs/windows.md"}
     tmp = output.with_suffix(".partial")
     with ZipFile(tmp, "w", ZIP_DEFLATED) as z:

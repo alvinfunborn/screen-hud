@@ -178,6 +178,9 @@ async function check() {
     assert.equal(await repo.inputValue(), "alvinfunborn/screen-hud-registry");
     await repo.fill("studio/index");
     await click("Connect");
+    await p.getByLabel(/Updates only/).check();
+    await p.getByText("No matching releases.").waitFor();
+    await p.getByLabel(/Updates only/).uncheck();
     await p.getByLabel("Search index").fill("crosshair");
     await click("Download & review");
     await p.getByText(/studio\/plugins · index studio\/index/).waitFor();
@@ -210,6 +213,8 @@ async function check() {
     await click("Hide all layers · input continues");
     await click("Show all layers");
     await click("Position Clock");
+    await p.getByRole("slider",{name:/Layer zoom/}).fill("150");
+    await p.getByText("Layer zoom · 150%").waitFor();
     await click("Move on desktop");
     await click("Pause Build indicator");
     await p.mouse.move(0, 0);

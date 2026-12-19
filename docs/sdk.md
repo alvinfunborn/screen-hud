@@ -63,6 +63,17 @@ ScreenHUD.onUpdate(({settings}) => {
 
 接收方打开 **Discover & install → Import .hudplugin**，核对来源、访问声明及版本。安装后在 **Installed** 选 **Add to scene**。更新和切换版本前先停止该插件的所有实例。支持切换至上一个版本。卸载移除包的两个版本，保留场景和独立 Python 环境。内置发现页是随应用发布的离线目录。GitHub 索引格式、版本化 Release 和独立分仓见[宿主评审](host-review.md)。
 
+### 准备 GitHub Release
+
+桌面版 1.0 继续支持 API 1，无需修改旧清单。将下方路径和仓库替换成自己的项目。
+
+```powershell
+python sdk/hud.py check plugins/MyClock
+python sdk/hud.py release plugins/MyClock --repository owner/repo --out packages
+```
+
+命令只生成本地文件。按清单版本创建 GitHub Release（标签为 `v<version>`），将生成的 `.hudplugin` 原名上传。要让用户在线发现它，把同目录下的 `.entry.json` 作为单个条目合入索引，再提交索引变更。用户也可以直接导入下载的包。
+
 ## Python 依赖
 
 本地开发目录使用 `python sdk/hud.py env plugins/Counter` 创建或查找 `.venv`。可用打印的解释器路径执行 `-m pip install`。本地目录和旧版插件保留用户权限。宿主优先使用 SDK 目录的虚拟环境，再查 `SCREENHUD_PYTHON`、宿主管理的 Python 和系统 `python`。
@@ -91,6 +102,10 @@ python sdk/hud.py replay plugins/InspectPoint --width 320 --height 180 --bgra fi
 插件库支持打开开发目录，重扫后若出现 **See details**，可按插件名查看缺失文件、清单语法或字段问题。清单支持 UTF-8 和带 BOM 的 UTF-8。`check` 还会检查 Python 入口能否接受宿主传入的参数。启动或处理异常时，宿主仅显示异常类型和可定位的入口文件行号。需要详细堆栈时，请在本地终端重放可信插件。
 
 在控制台点击插件库的刷新图标，新建实例，审核输入与去向后启动。修改代码后停止再启动，暂停可能保留工作进程。已保存的场景不会随插件代码自动迁移。
+
+在开发模式下，可以在运行中实例的更多菜单勾选「热重载此实例」。它只适用于本地可信的 API 1 插件。保存入口文件后会重新启动该实例，内存状态会重置。清单变动需重新扫描并审核。停止后再次运行需重新勾选。已安装的包不参与热重载。
+
+`python sdk/hud.py replay plugins/MyClock --frames 50 --profile` 向标准错误输出回放的 p50、p95 和 p99 往返耗时，标准输出保留逐帧结果。该耗时不包含桌面采集和合成。
 
 ## Python 清单示例
 
