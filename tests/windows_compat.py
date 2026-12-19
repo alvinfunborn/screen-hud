@@ -36,8 +36,9 @@ try {
               interval:1000,trigger:"timer"};
  await call("save",{config:clock,start:true});
  if(options.video){
-    const p=(await call("catalog")).find(p=>p.name==="org.screenhud.focusring");
-    await call("install",{bundled:p.name,plugin:p.name,digest:p.digest});
+    const raw=await (await fetch("/focus-package")).text();
+    const p=await call("inspect",{package:raw});
+    await call("install",{package:raw,plugin:p.name,digest:p.digest});
     const settings=Object.fromEntries(Object.entries(p.settings).map(([k,v])=>[k,v.default]));
     await call("save",{config:{...base,application,plugin:p.name,settings,x:50,y:50,
        name:"HTML layer",interval:0,trigger:"page"},start:true});

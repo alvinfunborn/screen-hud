@@ -5,12 +5,27 @@ impl Host {
         if self.follow.is_some() {
             self.stop_all();
         }
+        // A rescan for a new plugin should not disable unrelated live developer
+        // sessions. Never transfer authorization to another entry or source.
+        let retained: HashSet<_> = self
+            .sessions
+            .iter()
+            .filter_map(|(&id, s)| {
+                let p = catalog.0.get(&s.plugin.name)?;
+                (self.watch.ids.contains(&id)
+                    && self.approved.contains(&id)
+                    && !self.armed.contains(&id)
+                    && s.plugin.same_local_source(p))
+                .then_some(id)
+            })
+            .collect();
         self.watch = Default::default();
+        self.watch.ids = retained;
         (self.plugins, self.issues) = catalog;
         for id in self.armed.clone() {
             self.retire(id, "paused", Some("Review after scan"), false);
         }
-        self.approved.clear();
+        self.approved.retain(|id| self.watch.ids.contains(id));
         self.parked.clear();
         self.revision += 1;
     }
@@ -48,6 +63,13 @@ impl Host {
                 .map(|c| json!({"id":c.id,"name":c.name,"plugin":c.plugin,"trigger":c.trigger}))
                 .collect::<Vec<_>>());
         } else {
+            let setup: HashSet<_> = self
+                .plugins
+                .values()
+                .filter(|p| plugin::runtime::needs_setup(p))
+                .map(|p| p.name.as_str())
+                .collect();
+            result["needsSetup"] = json!(setup);
             let blocked: BTreeMap<_, _> = self
                 .lib
                 .current()
@@ -58,7 +80,7 @@ impl Host {
                         Some(p) if self.revoked(p) => {
                             "Release revoked. Update or uninstall.".into()
                         }
-                        Some(p) if plugin::runtime::needs_setup(p) => {
+                        Some(p) if setup.contains(p.name.as_str()) => {
                             "Prepare managed Python in Settings".into()
                         }
                         Some(p) => c.validate(&p.spec, &self.displays).err()?.to_string(),
@@ -68,6 +90,9 @@ impl Host {
                 .collect();
             result["watching"] = json!(self.watch.ids);
             result["following"] = json!(self.follow.is_some());
+            if self.desktop.developer {
+                result["developerFolder"] = json!(plugin::primary_directory());
+            }
             result["desktop"] = json!(self.desktop);
             result["lastSync"] = json!(std::fs::metadata(
                 self.file.with_file_name("registry-checked")
@@ -181,6 +206,33 @@ impl Host {
                 self.revision += 1;
                 return Ok(Value::Null);
             }
+            "references" => {
+                let p = self
+                    .plugins
+                    .get(v["plugin"].as_str().unwrap_or(""))
+                    .ok_or_else(|| anyhow::anyhow!("Unknown plugin"))?;
+                ensure!(
+                    plugin::assets::allows_images(p) && p.digest.as_deref() == v["digest"].as_str(),
+                    "Review plugin version"
+                );
+                if let Some(images) = v.get("images") {
+                    ensure!(
+                        !self.preparing
+                            && !self.revoked(p)
+                            && !self.sessions.values().any(|s| s.plugin.name == p.name)
+                            && !self
+                                .lib
+                                .current()
+                                .iter()
+                                .any(|c| c.plugin == p.name && self.armed.contains(&c.id)),
+                        "Stop this plugin before changing reference images"
+                    );
+                    plugin::assets::replace(p, serde_json::from_value(images.clone())?)?;
+                    self.parked.clear();
+                    self.revision += 1;
+                }
+                return Ok(json!(plugin::assets::references(p)?.len()));
+            }
             "runtime_check" => {
                 ensure!(
                     !self.preparing
@@ -267,7 +319,17 @@ impl Host {
                 let tmp = file.with_extension("tmp");
                 std::fs::write(&tmp, serde_json::to_vec(&json!({"index":v["index"]}))?)?;
                 std::fs::rename(tmp, file)?;
-                if self.follow.is_some() {
+                // New catalog entries alone do not invalidate scene consent.
+                if self.follow.is_some()
+                    && self
+                        .lib
+                        .scenes
+                        .iter()
+                        .filter(|scene| scene.application.is_some())
+                        .flat_map(|scene| &scene.instances)
+                        .filter_map(|c| self.plugins.get(&c.plugin)?.digest.as_ref())
+                        .any(|digest| policy.revoked.contains(digest))
+                {
                     self.stop_all();
                 }
                 self.policy = policy;

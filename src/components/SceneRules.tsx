@@ -79,8 +79,8 @@ export function SceneRules({ data, send, done }: { data: Snapshot; send: Command
           {review && (
             <p>
               {zh
-                ? "将停止当前任务和 MCP。本次运行期间，匹配时启动以上实例，切出即停止。点击全部停止可退出自动切换。"
-                : "This stops current tasks and MCP. Matching apps start the listed instances until focus changes. Stop all ends automatic switching for this session."}
+                ? "将停止当前任务并断开外部控制。本次运行期间，匹配时启动以上插件，切出即停止。点击全部停止可退出自动切换。"
+                : "This stops current tasks and disconnects external control. Matching apps start the listed instances until focus changes. Stop all ends automatic switching for this session."}
             </p>
           )}
           <button

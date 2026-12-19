@@ -2,6 +2,10 @@
 from dataclasses import dataclass
 from typing import Optional
 
+# Populated by the worker before importing API 2 code.
+resources: dict[str, str] = {}
+reference_images: list[bytes] = []
+
 
 @dataclass(frozen=True)
 class Frame:

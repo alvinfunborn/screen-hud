@@ -49,13 +49,31 @@ impl Worker {
         if let Some(content) = &plugin.content {
             hello["source"] = serde_json::json!(content.python);
         }
+        if plugin.spec.api == 2 {
+            let base = plugin
+                .digest
+                .as_ref()
+                .map(|d| super::runtime::environment(&plugin.path, d))
+                .unwrap_or_else(|| plugin.path.clone());
+            let mut resources = serde_json::Map::new();
+            for (key, resource) in &plugin.spec.resources {
+                resources.insert(
+                    key.clone(),
+                    serde_json::json!(super::assets::resource_path(&base, resource)),
+                );
+            }
+            hello["resources"] = Value::Object(resources);
+            if super::assets::allows_images(plugin) {
+                hello["references"] = serde_json::json!(super::assets::references(plugin)?);
+            }
+        }
         let venv = if let Some(digest) = &plugin.digest {
             plugin.path.with_file_name("envs").join(digest)
         } else {
             plugin.path.join(".venv")
         };
         let local = venv.join("Scripts/python.exe");
-        let python = if plugin.spec.api == 1 && local.is_file() {
+        let python = if plugin.spec.api >= 1 && local.is_file() {
             local.into_os_string()
         } else {
             super::runtime::python()

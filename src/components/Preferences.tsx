@@ -1,5 +1,5 @@
 import { version } from "../../package.json";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Snapshot, Command } from "../host";
 import { zh, language, tr } from "../i18n";
@@ -7,7 +7,7 @@ import { zh, language, tr } from "../i18n";
 const keys = [
   ["Ctrl+Alt+H", "Show or hide layers", "显示或隐藏图层"],
   ["Ctrl+Alt+N", "Next scene", "下一场景"],
-  ["Ctrl+Alt+X", "Stop all and close MCP", "全部停止并关闭 MCP"],
+  ["Ctrl+Alt+X", "Stop all and disconnect external control", "全部停止并断开外部控制"],
 ];
 export type Bindings = { bindings: (string | null)[]; active: string[] };
 type Info = {
@@ -43,6 +43,10 @@ export function Preferences({
   const [busy, setBusy] = useState(false);
   const [error, fail] = useState("");
   const [confirm, ask] = useState("");
+  const prompt = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirm) prompt.current?.scrollIntoView({ block: "nearest" });
+  }, [confirm, page]);
   const packages = data.plugins.filter((p) => p.runtime !== "html" && p.digest);
   const desktop = data.desktop ?? {
     developer: false,
@@ -108,21 +112,21 @@ export function Preferences({
         <span>{label}</span>
       </label>
       {confirm === field && (
-        <div className="permissions">
+        <div ref={prompt} className="permissions">
           <p>
             {field === "exclude"
               ? zh
                 ? "更改立即作用于所有屏幕，正在录制或共享的画面也可能改变。"
                 : "This applies to every display immediately, including active recordings and shares."
               : zh
-                ? "更改此项会停止当前场景并关闭 MCP。"
-                : "This stops the current scene and turns off MCP."}
+                ? "更改此项会停止当前场景并断开外部控制。"
+                : "This stops the current scene and disconnects external control."}
           </p>
           {field === "developer" && !desktop.developer && (
             <p className="warn">
               {zh
-                ? "本地 Python 和旧版插件可以使用你的账户访问文件与网络。"
-                : "Local and legacy Python runs with your file and network access."}
+                ? "本地代码可以使用你的账户访问文件与网络。只加载可信目录。"
+                : "Local code can access your files and network. Use trusted folders only."}
             </p>
           )}
           <div className="actions">
@@ -141,8 +145,9 @@ export function Preferences({
         {[
           ["general", "通用", "General"],
           ["privacy", "采集与隐私", "Capture"],
-          ["runtime", "运行环境", "Runtime"],
+          ["runtime", "插件组件", "Components"],
           ["updates", "更新", "Updates"],
+          ["developer", "开发者", "Developer"],
         ].map(([id, cn, en]) => (
           <button
             key={id}
@@ -214,14 +219,37 @@ export function Preferences({
               ? "隐藏后采集仍会继续。需要保护屏幕内容时，请使用全部停止。"
               : "Hiding keeps inputs running. Use Stop all to end capture."}
           </p>
-          <h3>{zh ? "开发者" : "Developer"}</h3>
-          {toggle(
-            "developer",
-            zh ? "加载本地开发目录和旧版插件" : "Enable local development folders and legacy plugins",
+        </>
+      )}
+      {page === "developer" && (
+        <>
+          <h3>{zh ? "本地插件" : "Local plugins"}</h3>
+          {toggle("developer", zh ? "加载本地插件" : "Load local plugins")}
+          {desktop.developer ? (
+            <div className="permissions">
+              <strong>{zh ? "本地开发目录" : "Local plugin folder"}</strong>
+              <code className="cli">{data.developerFolder}</code>
+              <button onClick={() => void invoke("open_plugins").catch((e) => fail(String(e)))}>
+                {tr("Open plugins folder")}
+              </button>
+              <p>
+                {zh
+                  ? "每个插件使用独立子目录，放入后点击侧栏刷新。上一级目录中有 sdk/hud.py 和 docs/sdk.md。"
+                  : "Use one subfolder per plugin, then rescan in the sidebar. Find sdk/hud.py and docs/sdk.md one level up."}
+              </p>
+              <p>
+                {zh
+                  ? "开发工具和本地 Python 插件需要系统 Python。托管环境仅用于已安装的包。"
+                  : "The CLI and local Python plugins use your system Python. Managed Python is for installed packages."}
+              </p>
+            </div>
+          ) : (
+            <p>
+              {zh
+                ? "默认仅加载从插件库或文件安装的包。"
+                : "Only managed packages are loaded by default."}
+            </p>
           )}
-          <p>
-            {zh ? "默认仅加载从插件库或文件安装的包。" : "Only managed packages are loaded by default."}
-          </p>
           <small>Python · {env?.python ?? (zh ? "可按需安装" : "Optional")}</small>
         </>
       )}
@@ -280,68 +308,95 @@ export function Preferences({
       {page === "runtime" && (
         <>
           <div className="setting-row">
-            <strong>Python · {env?.python ?? (zh ? "未安装" : "Not installed")}</strong>
+            <strong>
+              {zh ? "共享组件" : "Shared components"} ·{" "}
+              {env?.python ? (zh ? "已就绪" : "Ready") : zh ? "未下载" : "Not downloaded"}
+            </strong>
             <button disabled={busy} onClick={() => void run("check")}>
               {zh ? "重新检测" : "Refresh"}
             </button>
           </div>
           <p>
             {zh
-              ? "HTML 图层无需 Python。所有安装包共享独立的解释器，按包隔离依赖。Windows AppContainer 不授予网络能力。"
-              : "HTML requires no Python. Packages share a dedicated interpreter with isolated dependencies. AppContainer has no network capabilities."}
+              ? "只有部分插件需要额外下载。使用自带图层时无需在这里设置。"
+              : "Only some plugins need downloads. The included overlays work without any setup."}
           </p>
           <div className="setting-row">
-            <span>{size(env?.bytes)}</span>
+            <span>{env?.bytes ? size(env.bytes) : zh ? "按需下载" : "Optional"}</span>
             <button disabled={busy} onClick={() => void run("download")}>
               {env?.python
                 ? zh
-                  ? "修复解释器"
-                  : "Repair interpreter"
-                : (zh ? "下载 Python " : "Download Python ") + (env?.version ?? "")}
+                  ? "修复组件"
+                  : "Repair components"
+                : zh
+                  ? "下载共享组件"
+                  : "Download components"}
             </button>
           </div>
           {packages.map((p) => (
             <div className="setting-row" key={p.name}>
               <div>
                 {p.title || p.name} <small>{p.version}</small>
-                <p>{p.dependencies.join(", ") || (zh ? "仅标准库" : "Standard library")}</p>
+                <p>
+                  {data.needsSetup?.includes(p.name)
+                    ? zh
+                      ? "需下载组件"
+                      : "Download needed"
+                    : zh
+                      ? "已就绪"
+                      : "Ready"}
+                </p>
               </div>
               <button
                 disabled={busy || !env?.python || data.revoked?.includes(p.digest!)}
                 onClick={() => void run("prepare", [p.name, p.digest!])}
               >
-                {zh ? "准备环境" : "Prepare"}
-              </button>
-            </div>
-          ))}
-          {!!env?.envs?.length && <h3>{zh ? "可清理的环境" : "Package environments"}</h3>}
-          {env?.envs?.map((e) => (
-            <div className="setting-row" key={e.digest}>
-              <span>
-                {packages.find((p) => p.digest === e.digest)?.name || e.digest.slice(0, 12)} ·{" "}
-                {size(e.bytes)} ·{" "}
-                {e.ready ? (zh ? "容器就绪" : "Container ready") : zh ? "需重新准备" : "Prepare again"}
-              </span>
-              <button
-                disabled={busy}
-                onClick={() => {
-                  if (confirm === e.digest) {
-                    ask("");
-                    void run("remove", ["", e.digest]);
-                  } else ask(e.digest);
-                }}
-              >
-                {confirm === e.digest
+                {data.needsSetup?.includes(p.name)
                   ? zh
-                    ? "确认删除环境和容器数据"
-                    : "Delete environment and container data?"
+                    ? "下载组件"
+                    : "Download"
                   : zh
-                    ? "清理"
-                    : "Remove"}
+                    ? "修复"
+                    : "Repair"}
               </button>
             </div>
           ))}
-          {message && <p role="status">{tr(message)}</p>}
+          <details>
+            <summary>{zh ? "组件详情与清理" : "Details and cleanup"}</summary>
+            <p>Python · {env?.python || env?.version} · Windows AppContainer</p>
+            {!!env?.envs?.length && <h3>{zh ? "已下载的数据" : "Downloaded data"}</h3>}
+            {env?.envs?.map((e) => (
+              <div className="setting-row" key={e.digest}>
+                <span>
+                  {packages.find((p) => p.digest === e.digest)?.name || e.digest.slice(0, 12)} ·{" "}
+                  {size(e.bytes)} ·{" "}
+                  {e.ready ? (zh ? "容器就绪" : "Container ready") : zh ? "需重新准备" : "Prepare again"}
+                </span>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm === e.digest) {
+                      ask("");
+                      void run("remove", ["", e.digest]);
+                    } else ask(e.digest);
+                  }}
+                >
+                  {confirm === e.digest
+                    ? zh
+                      ? "确认删除环境和容器数据"
+                      : "Delete environment and container data?"
+                    : zh
+                      ? "清理"
+                      : "Remove"}
+                </button>
+              </div>
+            ))}
+          </details>
+          {message && (
+            <p role="status">
+              {busy ? (zh ? "正在准备插件组件…" : "Preparing components…") : zh ? "操作完成" : "Done"}
+            </p>
+          )}
         </>
       )}
       {page === "updates" && (
@@ -352,7 +407,7 @@ export function Preferences({
               {zh ? "检查更新" : "Check for updates"}
             </button>
           </div>
-          <p>{zh?"免费开源桌面版 · MIT 许可证":"Free and open source · MIT license"}</p>
+          <p>{zh ? "免费开源桌面版 · MIT 许可证" : "Free and open source · MIT license"}</p>
           {release?.available ? (
             <button className="primary" disabled={busy} onClick={() => void check(release.available)}>
               {zh ? "下载安装包 " : "Download installer "}
@@ -373,7 +428,7 @@ export function Preferences({
           {toggle(
             "sync",
             zh
-              ? "启动时和每 6 小时同步公共目录撤回记录"
+              ? "启动时和每 6 小时检查已撤回的插件"
               : "Refresh public revocations at startup and every six hours",
           )}
           <p>

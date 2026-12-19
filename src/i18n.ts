@@ -2,7 +2,7 @@ const messages: Record<string, string> = {
   "Close dialog": "关闭对话框",
   "Scanned ·": "已扫描 ·",
   "Restore plugin": "恢复插件",
-  "Instance settings": "实例设置",
+  "Instance settings": "插件设置",
   Add: "添加",
   "Delete this scene?": "删除当前场景？",
   "Switch scenes?": "切换场景？",
@@ -42,10 +42,10 @@ const messages: Record<string, string> = {
   "Displays ·": "显示器 ·",
   "Clear filter ×": "取消筛选 ×",
   "Select a display to filter": "选择显示器来筛选",
-  Instances: "实例",
+  Instances: "场景中的插件",
   "Activity & diagnostics": "活动与诊断",
   "Activity ·": "活动 ·",
-  "No instances on this display.": "此显示器上没有实例。",
+  "No instances on this display.": "此显示器上没有插件。",
   "Show all displays": "显示所有显示器",
   "Set up your first layer": "设置第一个图层",
   "Choose a plugin, preview its settings, then start it on a display.":
@@ -82,8 +82,9 @@ const messages: Record<string, string> = {
   "Move up": "上移",
   "Move down": "下移",
   Remove: "移除",
-  "Stop this instance and delete its settings from the scene.": "停止此实例，并从场景删除它的设置。",
-  "Remove instance": "移除实例",
+  "Stop this instance and delete its settings from the scene.":
+    "停止这个插件，并删除它在当前场景中的设置。",
+  "Remove instance": "从场景移除",
   "skipped · needs attention": "项已跳过 · 待处理",
   "Only run trusted plugins. HTML pages run scripts. Python plugins can access files and the network.":
     "只运行可信插件。HTML 页面可以执行脚本，本地 Python 代码可访问文件和网络。",
@@ -92,7 +93,7 @@ const messages: Record<string, string> = {
   "Delete current": "删除当前场景",
   Rename: "重命名",
   "Create scene": "新建场景",
-  "Running instances will stop.": "正在运行的实例将停止。",
+  "Running instances will stop.": "正在运行的插件将停止。",
   "All saved settings in this scene will be removed.": "将删除此场景中保存的全部设置。",
   "Your settings stay saved.": "已保存的设置会保留。",
   Continue: "继续",
@@ -137,7 +138,7 @@ const messages: Record<string, string> = {
   "Dependencies ·": "依赖 ·",
   "No network, file access or dependencies declared": "未声明网络、文件访问或依赖",
   "Reconnect or rebind": "重新连接或重新绑定",
-  "Instance name": "实例名称",
+  "Instance name": "名称",
   Input: "输入",
   Output: "输出",
   "Free spot": "空闲位置",
@@ -194,12 +195,12 @@ const messages: Record<string, string> = {
     "保留场景设置，启动前请检查新版本。",
   "Used in": "使用此插件的场景数",
   "scenes ·": "个场景 ·",
-  "Stop these instances first ·": "请先停止以下实例 ·",
+  "Stop these instances first ·": "请先停止以下插件 ·",
   Back: "返回",
   Discover: "发现",
   "Installed ·": "已安装 ·",
   "Import .hudplugin": "导入 .hudplugin",
-  "to use the saved settings for this instance.": "以恢复此实例保存的设置。",
+  "to use the saved settings for this instance.": "以恢复已保存的设置。",
   "Managed packages only. Local development folders stay in the sidebar.":
     "这里仅列出已安装的包，本地开发目录在侧栏中。",
   "Included with Screen HUD · HTML pages · No Python or capture required":
@@ -245,10 +246,10 @@ const messages: Record<string, string> = {
   "Runtime ready": "运行环境已就绪",
   "Downloading and verifying pinned wheels": "正在下载并校验依赖",
   "Downloading managed Python": "正在下载托管 Python",
-  "Prepare managed Python in Settings": "请在设置中准备托管 Python 环境",
+  "Prepare managed Python in Settings": "首次使用需要下载组件",
   "Review after scan": "扫描完成，请重新确认后启动",
   "Desktop locked. Review input.": "桌面已锁定，请重新检查输入范围",
-  "Stop packaged Python workers before runtime changes": "修改环境前，请先停止使用托管 Python 的实例",
+  "Stop packaged Python workers before runtime changes": "请先停止正在使用这些组件的插件",
   "Wheel setup failed. Check hashes, network and Python compatibility.":
     "依赖安装失败，请核对文件摘要、网络及 Python 版本兼容性",
 };
@@ -259,6 +260,86 @@ export function language(value: string) {
   zh = value === "zh";
   localStorage.setItem("lang", value);
   document.documentElement.lang = zh ? "zh-CN" : "en";
+}
+// Keep the original publisher name visible and searchable in both languages.
+const captions = new Map([
+  [
+    "An editable greeting with an optional timestamp.",
+    "在桌面显示一句问候，可修改文字、颜色和时间显示。",
+  ],
+  [
+    "Mask faces in a selected area. Detection can miss faces or lag behind motion.",
+    "框选画面，默认遮挡检测到的所有人脸。添加参考图后只遮挡匹配人脸，每张图限一人。可能漏检或延迟，录屏也可能没有遮罩，请勿依赖它脱敏。",
+  ],
+  ["Greeting", "问候语"],
+  ["Text size", "文字大小"],
+  ["Show timestamp", "显示时间"],
+  ["Mask color", "遮挡颜色"],
+  ["Extra coverage (%)", "扩大遮挡范围 (%)"],
+  ["Match threshold (%)", "匹配阈值 (%)"],
+  ["Fine-tune the gap, arm length, stroke and center dot.", "调整准星的颜色、间距、线条和中心点。"],
+  ["A center circle for aim practice or framing a subject.", "用屏幕中心的圆环练习瞄准或辅助构图。"],
+  [
+    "A pair of guide lines for centering artwork or aligning windows.",
+    "用横竖辅助线对齐窗口或让画面居中。",
+  ],
+  ["Appearance", "外观"],
+  ["Dimensions", "尺寸"],
+  ["Color", "颜色"],
+  ["Drop shadow", "阴影"],
+  ["Gap (px)", "间距（像素）"],
+  ["Arm length (px)", "线长（像素）"],
+  ["Radius (px)", "半径（像素）"],
+  ["Center dot radius (px)", "中心点半径（像素）"],
+  ["Line width (px)", "线宽（像素）"],
+  ["Set to 0 to hide the dot.", "设为 0 隐藏中心点。"],
+]);
+export function caption(text: string) {
+  return zh ? (captions.get(text) ?? text) : text;
+}
+export function reason(text: string) {
+  if (text.startsWith("Missing plugin · "))
+    return tr("Missing plugin · ") + text.slice("Missing plugin · ".length);
+  if (text === "Prepare managed Python in Settings")
+    return zh ? "首次使用需要下载组件" : "Download required before first use";
+  if (text === "Release revoked. Update or uninstall.")
+    return zh
+      ? "此版本已撤回，请更新或卸载。"
+      : "This release has been withdrawn. Update or uninstall it.";
+  return tr(text);
+}
+const aliases = new Map([
+  ["HelloWorld", "HelloWorld 演示"],
+  ["FaceRecognition", "人脸遮挡"],
+  ["Custom crosshair", "自定义准星"],
+  ["Focus ring", "聚焦圆环"],
+  ["Alignment guides", "对齐辅助线"],
+]);
+export function pluginLabel(name: string) {
+  const alias = aliases.get(name);
+  return zh && alias ? alias : name;
+}
+export function matchesPlugin(query: string, ...fields: (string | undefined)[]) {
+  const haystack = fields
+    .map((s) => s && s + " " + (aliases.get(s) ?? "") + " " + caption(s))
+    .join(" ")
+    .toLowerCase();
+  return query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => haystack.includes(word));
+}
+const access = new Map([
+  ["none", ["无需截图", "No capture"]],
+  ["geometry", ["仅屏幕尺寸", "Display size only"]],
+  ["region", ["选区像素", "Selected region"]],
+  ["screen", ["整屏像素", "Full display"]],
+  ["events", ["事件", "Events"]],
+  ["layer", ["桌面图层", "Desktop layer"]],
+]);
+export function accessLabel(value: string) {
+  return access.get(value)?.[zh ? 0 : 1] ?? value;
 }
 export function tr(value: string) {
   if (!zh) return value;

@@ -1,4 +1,4 @@
-import { zh, tr } from "../i18n";
+import { zh, tr, caption } from "../i18n";
 import { defaultsFor, Field, Plugin, Settings } from "../host";
 
 function Control({
@@ -80,7 +80,7 @@ export function PluginSettings({
   if (!fields.length) return null;
   const groups = new Map<string, typeof fields>();
   for (const pair of fields) {
-    const group = pair[1].group || (zh ? "插件设置" : "Plugin settings");
+    const group = caption(pair[1].group || "") || (zh ? "插件设置" : "Plugin settings");
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group)!.push(pair);
   }
@@ -91,13 +91,13 @@ export function PluginSettings({
           <h4>{name}</h4>
           {rows.map(([key, f]) => (
             <label className={"setting " + (f.format || f.type)} key={key}>
-              <span>{f.title}</span>
+              <span>{caption(f.title)}</span>
               <Control
-                field={f}
+                field={{ ...f, title: caption(f.title) }}
                 value={values[key]}
                 set={(value) => onChange({ ...values, [key]: value })}
               />
-              {f.description && <small>{f.description}</small>}
+              {f.description && <small>{caption(f.description)}</small>}
             </label>
           ))}
         </div>

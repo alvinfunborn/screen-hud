@@ -212,6 +212,10 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             self.wfile.write(json.dumps(dict(format=1, payload=payload, sha256=digest)).encode())
+        elif self.path == "/focus-package":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(json.loads((ROOT / "tests/fixtures/layers.json").read_bytes())[1]).encode())
         elif self.path == "/test-package":
             self.send_response(200)
             self.end_headers()
@@ -240,7 +244,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="hud-test-") as tmp, ThreadingHTTPServer(("127.0.0.1", 1420), Handler) as server:
-        package = json.dumps(json.loads((ROOT / "distribution/offline.json").read_text(encoding="utf8"))[0]).encode()
+        package = json.dumps(json.loads((ROOT / "tests/fixtures/layers.json").read_text(encoding="utf8"))[0]).encode()
         env = dict(os.environ, SCREENHUD_HOME=tmp)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         with subprocess.Popen([ROOT / "src-tauri/target/debug/screen-hud.exe"], env=env,

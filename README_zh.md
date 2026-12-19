@@ -6,21 +6,21 @@ Windows 桌面增强工具。把需要的插件添加到场景，每个实例独
 
 ![双屏控制台，演示数据](docs/control-panel.png)
 
-## 下载 1.0
+## 下载 1.1
 
-从 [GitHub Releases](https://github.com/alvinfunborn/screen-hud/releases/latest) 获取免费的 Windows x64 [安装包](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/screen-hud_1.0.0_x64-setup.exe) 或 [便携版](https://github.com/alvinfunborn/screen-hud/releases/download/v1.0.0/ScreenHUD-1.0.0-windows-x64.zip)。宿主采用 [MIT 许可](LICENSE)，允许商用、修改和再分发，请保留版权和许可声明。第三方插件各自授权。
+从 [GitHub Releases](https://github.com/alvinfunborn/screen-hud/releases/latest) 获取免费的 Windows x64 [安装包](https://github.com/alvinfunborn/screen-hud/releases/download/v1.1.0/screen-hud_1.1.0_x64-setup.exe) 或 [便携版](https://github.com/alvinfunborn/screen-hud/releases/download/v1.1.0/ScreenHUD-1.1.0-windows-x64.zip)。宿主采用 [MIT 许可](LICENSE)，允许商用、修改和再分发，请保留版权和许可声明。第三方插件各自授权。
 
 想让不同应用使用各自的 HUD，在「管理场景」为场景绑定应用，审核并开启自动切换。切出时会停止该场景。可在「移动图层」中拖动定位、缩放并调整前后顺序。游戏建议使用无边框全屏。[全屏与录制实测](docs/windows-compatibility.md)
 
 ## 第一次运行
 
-使用 Windows 10/11 x64 和 WebView2。便携包解压后运行 `screen-hud.exe`，也可以使用当前用户安装包。HTML 插件无需 Python。打包的 Python 插件可按需在设置里下载托管解释器。默认不加载开发目录。[桌面使用指南](docs/windows.md) · [历史版本](https://github.com/alvinfunborn/screen-hud/releases)
+使用 Windows 10/11 x64 和 WebView2。便携包解压后运行 `screen-hud.exe`，也可以使用当前用户安装包。自带图层开箱即用。其他插件需要下载组件时，应用会在启动前提示。[桌面使用指南](docs/windows.md) · [历史版本](https://github.com/alvinfunborn/screen-hud/releases)
 
-**第一次试用**　打开 **发现与安装 → Custom crosshair → 查看详情 → 安装 → 添加到场景**。拖动滑杆、调色或关闭阴影，预览会随之变化。点 **添加并启动** 显示到桌面。实例右侧滑杆按钮可重新打开设置，**保存并应用** 应用修改。关闭对话框会放弃本次编辑。
+**第一次试用**　打开 **发现与安装 → HelloWorld 演示 → 安装并设置**。修改问候语、字号或颜色，预览会随之变化。点 **添加并启动** 显示到桌面。实例右侧滑杆按钮可重新打开设置，**保存并应用** 应用修改。关闭对话框会放弃本次编辑。
 
 ![插件设置与预览，演示数据](docs/customize.png)
 
-插件库包含准星、聚焦圆环和对齐线三个可离线安装的 HTML 插件。安装其他作者分享的文件，选择 **导入 .hudplugin**，核对来源、版本和权限。更新前先停止相应实例，导入同 ID 的更高版本。在 **已安装** 内可切换到上一版或卸载，场景配置保留。校验和无法证明作者身份，只运行可信的代码。
+内置演示只有 HelloWorld。在 **GitHub** 页连接公共目录，可获取人脸遮挡（FaceRecognition）、准星等其他插件。安装其他作者分享的文件，选择 **导入 .hudplugin**，核对来源、版本和权限。更新前先停止相应实例，导入同 ID 的更高版本。在 **已安装** 内可切换到上一版或卸载，场景配置保留。校验和无法证明作者身份，只运行可信的代码。
 
 **开发插件**　使用 `python sdk/hud.py new plugins/Badge --runtime html --id studio.example.badge` 生成可运行的 HTML 和设置清单。通过 `python sdk/hud.py pack plugins/Badge` 生成可分享的文件。详见 [SDK](docs/sdk.md)。
 

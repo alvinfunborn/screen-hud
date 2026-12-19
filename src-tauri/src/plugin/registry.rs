@@ -174,7 +174,8 @@ pub async fn query(
             .find(|e| e.id == id && e.sha256 == digest)
             .ok_or_else(|| anyhow::anyhow!("Registry changed. Refresh the index."))?;
         ensure!(
-            e.api == 1 && matches!(e.runtime.as_str(), "html" | "python" | "python-html"),
+            matches!(e.api, 1 | 2)
+                && matches!(e.runtime.as_str(), "html" | "python" | "python-html"),
             "Unsupported SDK or runtime"
         );
         let repo = &e.repository;

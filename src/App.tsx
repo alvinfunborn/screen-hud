@@ -1,5 +1,5 @@
 import { Preferences, exportDiagnostics, Bindings, Release } from "./components/Preferences";
-import { zh, tr } from "./i18n";
+import { zh, tr, matchesPlugin, pluginLabel, caption, reason, accessLabel } from "./i18n";
 import PluginCenter from "./components/PluginCenter";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -165,10 +165,9 @@ function App() {
   const pending = rows.filter((row) => !live(row.id));
   const ready = pending.filter((row) => !d.blocked?.[row.id]);
   function preferences(page = "general") {
-    open({ mode: "preferences", title: zh ? "宿主设置" : "Preferences", args: { page } });
+    open({ mode: "preferences", title: zh ? "设置" : "Preferences", args: { page } });
   }
   function repair(row: Instance) {
-    if (d.blocked?.[row.id]?.includes("managed Python")) return preferences("runtime");
     if (d.blocked?.[row.id]?.includes("revoked"))
       return open({ mode: "center", title: tr("Plugin library") });
 
@@ -181,7 +180,7 @@ function App() {
       ["screen", "region"].includes(d.plugins.find((p) => p.name === c.plugin)?.input ?? ""),
   );
   const matched = d.plugins.filter((p) =>
-    [p.title, p.name, p.description].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
+    matchesPlugin(query, p.title, p.name, p.description, p.runtime),
   );
   const c = panel?.instance;
   const plugin = d.plugins.find((p) => p.name === c?.plugin);
@@ -190,7 +189,8 @@ function App() {
       mode: "editor",
       title: instance.id
         ? tr("Instance settings")
-        : tr("Add ") + (d.plugins.find((p) => p.name === instance.plugin)?.title || instance.plugin),
+        : tr("Add ") +
+          pluginLabel(d.plugins.find((p) => p.name === instance.plugin)?.title || instance.name),
       instance,
     });
   }
@@ -277,33 +277,14 @@ function App() {
                 {entries.map((p) => (
                   <button
                     key={p.name}
-                    title={p.description}
-                    aria-label={p.title || p.name}
+                    title={caption(p.description)}
+                    aria-label={pluginLabel(p.title || p.name)}
                     onClick={() => edit(defaultInstance(d, p, selectedKey))}
                   >
                     <Icon name={p.runtime === "html" ? "html" : p.name} />
                     <span>
-                      {p.title || p.name}
-                      <small>
-                        {p.runtime === "html"
-                          ? tr("HTML · No capture")
-                          : p.api === 0
-                            ? tr("Legacy · Full display")
-                            : (
-                                {
-                                  none: tr("No capture"),
-                                  screen: tr("Full display"),
-                                  geometry: tr("Display size"),
-                                  region: tr("Region"),
-                                } as Record<string, string>
-                              )[p.input] +
-                              " · " +
-                              (p.trigger === "live"
-                                ? tr("Continuous")
-                                : p.trigger === "manual"
-                                  ? tr("Manual")
-                                  : tr("Timer"))}
-                      </small>
+                      {pluginLabel(p.title || p.name)}
+                      <small>{accessLabel(p.api === 0 ? "screen" : p.input)}</small>
                     </span>
                     <Icon name="plus" />
                   </button>
@@ -321,8 +302,8 @@ function App() {
             <p>
               {d.desktop?.developer === false
                 ? zh
-                  ? "从插件库安装图层，或在设置中开启开发目录。"
-                  : "Install a layer from the library or enable development folders in Settings."
+                  ? "点击「发现与安装」，选择想在屏幕上看到的内容。"
+                  : "Choose your first overlay in Discover & install."
                 : tr("No plugins found. Check your plugins folder and rescan.")}
             </p>
           )}
@@ -330,7 +311,7 @@ function App() {
         <div className="side-tools">
           <button
             className="details"
-            onClick={() => open({ mode: "preferences", title: zh ? "宿主设置" : "Preferences" })}
+            onClick={() => open({ mode: "preferences", title: zh ? "设置" : "Preferences" })}
           >
             <Icon name="settings" />
             {zh ? "设置" : "Settings"}
@@ -340,7 +321,7 @@ function App() {
             onClick={() => open({ mode: "bridge", title: tr("Local MCP access") })}
           >
             <i className={d.bridge ? "ready" : "off"} />
-            MCP
+            {zh ? "外部控制" : "Integrations"}
           </button>
         </div>
       </aside>
@@ -392,7 +373,7 @@ function App() {
                   !rows.some((c) => state(c.id).state === "paused") &&
                   !d.bridge)
               }
-              title={zh ? "停止所有实例并关闭 MCP" : "Stop all instances and close MCP"}
+              title={zh ? "全部停止并断开外部控制" : "Stop everything and disconnect external control"}
               onClick={() => void request({ op: "stop_all" })}
             >
               <Icon name="stop" />
@@ -491,7 +472,7 @@ function App() {
               s = state(id),
               on = live(id),
               blocked = !on && d.blocked?.[id],
-              problem = blocked || s.error,
+              problem = reason(blocked || s.error || ""),
               missing = !d.plugins.some((p) => p.name === row.plugin),
               idx = rows.indexOf(row);
             return (
@@ -539,8 +520,8 @@ function App() {
                         ? tr("Restore")
                         : String(blocked).includes("managed Python")
                           ? zh
-                            ? "准备环境"
-                            : "Runtime"
+                            ? "设置插件"
+                            : "Set up"
                           : String(blocked).includes("revoked")
                             ? zh
                               ? "插件库"
@@ -621,7 +602,7 @@ function App() {
               setRelease={setRelease}
               initial={panel.args?.page as string | undefined}
               refresh={() => {
-                open({ ...panel, title: zh ? "宿主设置" : "Preferences" });
+                open({ ...panel, title: zh ? "设置" : "Preferences" });
               }}
             />
           )}
@@ -686,19 +667,40 @@ function App() {
                 </button>
               )}
               {state(c.id).error && <p className="warn">{state(c.id).error}</p>}
-              {plugin && !plugin.digest && plugin.runtime !== "html" && state(c.id).error && (
-                <p>
-                  {tr(
-                    "Check the plugin locally and replay it with synthetic input to see the full traceback.",
-                  )}
+              {plugin && !plugin.digest && d.desktop?.developer && (
+                <details open={!!state(c.id).error}>
+                  <summary>{zh ? "开发与打包" : "Develop and package"}</summary>
+                  <p>
+                    {zh
+                      ? "在开发目录的上一级使用 PowerShell。仅对可信 Python 代码运行回放。"
+                      : "Use PowerShell one level above the plugin folder. Replay only trusted Python code."}
+                  </p>
                   <code className="cli">
-                    python sdk/hud.py check "plugins/{plugin.name}"<br />
-                    python sdk/hud.py replay "plugins/{plugin.name}"
+                    {[
+                      "check",
+                      ...(plugin.resources ? ["resources"] : []),
+                      ...(plugin.runtime === "html" ? [] : ["replay"]),
+                      ...(plugin.api >= 1 && plugin.id ? ["pack"] : []),
+                    ].map((op) => (
+                      <span key={op}>
+                        python sdk/hud.py {op} &apos;
+                        {plugin.path.replace(/^\\\\\?\\/, "").replace(/'/g, "''")}&apos;
+                        {op === "replay" && " --profile"}
+                        <br />
+                      </span>
+                    ))}
                   </code>
-                </p>
+                  {plugin.api >= 1 && !plugin.id && (
+                    <p>
+                      {zh
+                        ? "发布前，请先在 plugin.json 里填写固定的 id。"
+                        : "Add a stable id to plugin.json before packaging."}
+                    </p>
+                  )}
+                </details>
               )}
               {d.desktop?.developer &&
-                plugin?.api === 1 &&
+                plugin && plugin.api >= 1 &&
                 !plugin.digest &&
                 state(c.id).state === "running" &&
                 !d.following && (
@@ -787,7 +789,7 @@ function App() {
                     .filter((row) => d.blocked?.[row.id])
                     .map((row) => (
                       <button className="link" key={row.id} onClick={() => repair(row)}>
-                        {row.name} · {d.blocked?.[row.id]}
+                        {row.name} · {reason(d.blocked?.[row.id] ?? "")}
                       </button>
                     ))}
                 </div>
@@ -797,11 +799,6 @@ function App() {
               ))}
               {(c || ready.length > 0) && (
                 <>
-                  <p className="warn">
-                    {tr(
-                      "Only run trusted plugins. HTML pages run scripts. Python plugins can access files and the network.",
-                    )}
-                  </p>
                   <button
                     className="primary"
                     onClick={() =>

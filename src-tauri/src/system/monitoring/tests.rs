@@ -460,7 +460,7 @@ fn page_install_lifecycle_no_worker_or_capture() {
         s.worker.is_none()
             && s.ready
             && s.next.is_none()
-            && s.html.as_ref().unwrap().contains("canvas")
+            && s.html.as_ref().unwrap().contains("ScreenHUD.onUpdate")
     );
     assert!(h.captures.is_empty() && h.counts.is_empty());
     assert_eq!(s.delivered, 0);
@@ -506,14 +506,14 @@ fn page_install_lifecycle_no_worker_or_capture() {
     std::fs::remove_file(root.join("registry-policy.json")).unwrap();
     std::fs::remove_file(root.join("registry-checked")).unwrap();
     c.id = 1;
-    for invalid in [json!("2"), json!(-1), json!(40), json!(1.5)] {
-        c.settings.insert("gap".into(), invalid);
+    for invalid in [json!("2"), json!(-1), json!(45), json!(1.5)] {
+        c.settings.insert("size".into(), invalid);
         assert!(h
             .command(json!({"op":"save","config":c,"start":true}), 0, false)
             .is_err());
     }
-    c.settings.insert("gap".into(), json!(7));
-    c.settings.insert("shadow".into(), json!(false));
+    c.settings.insert("size".into(), json!(24));
+    c.settings.insert("time".into(), json!(false));
     c.settings.insert("color".into(), json!("orange"));
     assert!(h
         .command(json!({"op":"save","config":c,"start":true}), 0, false)
@@ -522,14 +522,14 @@ fn page_install_lifecycle_no_worker_or_capture() {
     h.command(json!({"op":"save","config":c,"start":true}), 0, false)
         .unwrap();
     assert_eq!(h.sessions[&1].serial, serial + 1);
-    assert_eq!(h.sessions[&1].render(&c, true)["settings"]["shadow"], false);
+    assert_eq!(h.sessions[&1].render(&c, true)["settings"]["time"], false);
     let uninstall = json!({"op":"uninstall","plugin":name,"expected":entry["digest"]});
     assert!(h.command(uninstall.clone(), 0, false).is_err());
     h.stop_all();
     let mut h = Host::load(file.clone()).unwrap();
     assert_eq!(h.lib.current()[0].settings, c.settings);
     let mut content = h.plugins[name].content.clone().unwrap();
-    content.manifest.version = "1.1.0".into();
+    content.manifest.version = "1.2.0".into();
     let pkg = plugin::packages::Package::build(content).unwrap();
     let raw = serde_json::to_string(&pkg).unwrap();
     let checked = h
@@ -537,13 +537,13 @@ fn page_install_lifecycle_no_worker_or_capture() {
         .unwrap();
     assert!(h
         .command(
-            json!({"op":"inspect","package":raw.replace("1.1.0","9.9.9")}),
+            json!({"op":"inspect","package":raw.replace("1.2.0","9.9.9")}),
             0,
             false
         )
         .is_err());
     h.command(json!({"op":"install","plugin":name,"package":raw,"expected":entry["digest"],"digest":checked["digest"]}),0,false).unwrap();
-    assert_eq!(h.plugins[name].spec.version, "1.1.0");
+    assert_eq!(h.plugins[name].spec.version, "1.2.0");
     assert!(h.command(uninstall.clone(), 0, false).is_err());
     h.command(
         json!({"op":"rollback","plugin":name,"expected":checked["digest"]}),
@@ -551,7 +551,7 @@ fn page_install_lifecycle_no_worker_or_capture() {
         false,
     )
     .unwrap();
-    assert_eq!(h.plugins[name].spec.version, "1.0.0");
+    assert_eq!(h.plugins[name].spec.version, "1.1.0");
     h.command(uninstall, 0, false).unwrap();
     assert_eq!(h.lib.current().len(), 1);
     assert!(!h.plugins.contains_key(name));
@@ -772,6 +772,16 @@ fn routes_are_temporary_and_stop_revokes_future_activations() {
     assert!(h.sessions.contains_key(&1));
     assert_eq!(h.lib.active, 1);
     assert_eq!(Library::load(&file).unwrap().active, 0);
+    let session_id = h.sessions[&1].id;
+    let update = json!({"format":1,"sequence":42,"revoked":[],"entries":[]});
+    h.command(
+        json!({"op":"policy","index":update.to_string()}),
+        190,
+        false,
+    )
+    .unwrap();
+    assert!(h.follow.is_some());
+    assert_eq!(h.sessions[&1].id, session_id);
     assert!(h
         .command(json!({"op":"remove","id":1}), 191, false)
         .is_err());
@@ -808,6 +818,8 @@ fn reload_is_opt_in_and_never_reauthorizes_manifest_changes() {
     let watch = json!({"op":"watch","id":1,"enabled":true});
     assert!(h.command(watch.clone(), 0, true).is_err());
     h.command(watch, 0, false).unwrap();
+    h.apply_scan((h.plugins.clone(), vec![]));
+    assert!(h.approved.contains(&1) && h.watch.ids.contains(&1));
     let entry = dir.join("screen_hud.py");
     std::fs::write(
         &entry,

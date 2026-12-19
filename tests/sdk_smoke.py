@@ -68,6 +68,8 @@ def test():
         cli("new", plugin)
         assert json.loads(cli("replay", plugin, "--frames", "1"))["items"][0]["text"] == "Tick 1"
         cli("new", plugin, ok=False)
+        missing = cli("release", plugin, "--repository", "studio/plugins", "--out", tmp, ok=False)
+        assert '"id" in plugin.json' in missing and "Registry title" not in missing
         manifest = plugin / "plugin.json"
         spec = json.loads(manifest.read_text())
         for field, bad in (("interval", 0), ("trigger", "timre"), ("api", True)):

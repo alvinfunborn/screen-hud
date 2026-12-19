@@ -325,7 +325,7 @@ impl Session {
     pub fn render(&self, c: &Instance, include_html: bool) -> Value {
         let mut layer = json!({"id":self.id,"serial":self.serial,"zoom":c.zoom,"x":c.x,"y":c.y,"hidden":self.hidden,
             "width":self.dimensions.0.max(1),"height":self.dimensions.1.max(1),"factor":self.factor,"rect":self.rect});
-        if self.plugin.spec.api == 1 && self.html.is_some() {
+        if self.plugin.spec.api >= 1 && self.html.is_some() {
             layer["settings"] = json!(c.settings);
             layer["page"] = json!(true);
         }

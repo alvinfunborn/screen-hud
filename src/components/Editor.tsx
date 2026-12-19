@@ -1,8 +1,9 @@
-import { zh, tr } from "../i18n";
+import { zh, tr, caption, pluginLabel } from "../i18n";
+import { ReferenceImages } from "./ReferenceImages";
 import { PluginSettings } from "./PluginSettings";
 import { PagePreview } from "./PluginCenter";
-import { invoke } from "@tauri-apps/api/core";
-import { useRef, useState } from "react";
+import { invoke, Channel } from "@tauri-apps/api/core";
+import { useRef, useState, useEffect } from "react";
 import {
   Command,
   Display,
@@ -25,70 +26,67 @@ export function Permissions({ data, c }: { data: Snapshot; c: Instance }) {
         {c.plugin}
       </p>
     );
-  if (p.runtime === "html")
-    return (
-      <div className="permissions">
-        <strong>
-          {p.title || p.name} · {p.version}
-        </strong>
-        {route(data, c)}
-        {tr(" · HTML page")}
-        <br />
-        {tr("No Python process or screen input.")}{" "}
-        <small>
-          {p.name} · {p.digest ? tr("Installed package") : tr("Local folder")}
-        </small>
-      </div>
-    );
+  const localCode = !p.digest && p.runtime !== "html";
   return (
     <div className="permissions">
       <strong>
-        {c.name === p.name ? p.name : c.name + " · " + p.name} {p.version}
+        {c.name || pluginLabel(p.title || p.name)} · {p.version}
       </strong>
       <div>
-        {route(data, c)}{" "}
-        {c.region && ` · (${c.region.x}, ${c.region.y}) ${c.region.width} × ${c.region.height}`}
+        {route(data, c)}
+        {c.region &&
+          " · (" + c.region.x + ", " + c.region.y + ") " + c.region.width + " × " + c.region.height}
       </div>
-      <div>
-        {p.input === "screen"
-          ? tr("Full display pixels")
-          : p.input === "region"
-            ? tr("Host captures the display and sends only the selected region")
-            : tr("No screen pixels requested")}
-      </div>
-      {!p.digest && (
+      {p.input === "screen" && (
+        <div className="warn">{zh ? "将读取整个显示器的画面。" : "Reads the entire display."}</div>
+      )}
+      {p.input === "region" && (
+        <div>{tr("Host captures the display and sends only the selected region")}</div>
+      )}
+      {localCode && (
         <div className="warn">
-          {zh ? "本地 Python · 以当前用户权限运行" : "Local Python · full user access"}
+          {zh ? "本地代码可用你的账户访问文件和网络。" : "Local code can access your files and network."}
         </div>
       )}
-      {p.api === 0 ? (
+      {p.api === 0 && (
         <div className="warn">
-          {tr("Legacy · undeclared access. May install packages or send screenshots externally.")}
+          {zh
+            ? "未声明权限，可能安装其他软件或发送截图。"
+            : "Access is undeclared. This may install software or send screenshots."}
         </div>
-      ) : p.network.length || p.files.length || p.dependencies.length ? (
+      )}
+      {!!p.network?.length && (
         <div>
-          <div>
-            {tr("Network · ")}
-            {p.network.join(", ") || (zh ? "未声明" : "none declared")}
-          </div>
-          <div>
-            {tr("Files · ")}
-            {p.files.join(", ") || (zh ? "未声明" : "none declared")}
-          </div>
-          <div>
+          {tr("Network · ")}
+          {p.network.join(", ")}
+        </div>
+      )}
+      {!!p.files?.length && (
+        <div>
+          {tr("Files · ")}
+          {p.api === 2
+            ? zh
+              ? "仅可读取你选择的参考图片"
+              : "Only the reference images you choose"
+            : p.files.join(", ")}
+        </div>
+      )}
+      <details>
+        <summary>{zh ? "插件信息" : "Plugin details"}</summary>
+        <small>
+          {p.name} · {p.runtime} · {p.digest ? tr("Installed package") : tr("Local folder")}
+        </small>
+        {p.digest && p.runtime !== "html" && (
+          <small>Windows AppContainer · {zh ? "禁止联网" : "No network access"}</small>
+        )}
+        {!!p.dependencies?.length && (
+          <small>
             {tr("Dependencies · ")}
-            {p.dependencies.join(", ") || (zh ? "未声明" : "none declared")}
-          </div>
-        </div>
-      ) : (
-        <div>{tr("No network, file access or dependencies declared")}</div>
-      )}
-      {p.digest && (
-        <div>
-          {zh ? "Windows AppContainer · 无网络能力" : "Windows AppContainer · no network capabilities"}
-        </div>
-      )}
-      <small>{p.path.replace(/^\\\\\?\\/, "")}</small>
+            {p.dependencies.join(", ")}
+          </small>
+        )}
+        <small>{p.path?.replace(/^\\\\\?\\/, "")}</small>
+      </details>
     </div>
   );
 }
@@ -225,7 +223,58 @@ export function Editor({
         },
       });
   };
+  const needsSetup = !!p.digest && !!data.needsSetup?.includes(p.name);
+  const [savingImages, setSavingImages] = useState(false);
+  const [stage, setStage] = useState("");
+  const [preparing, prepare] = useState(false);
+  const [failure, fail] = useState("");
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const preparePlugin = async () => {
+    if (preparing) return;
+    prepare(true);
+    fail("");
+    try {
+      const progress = new Channel<string>();
+      progress.onmessage = (s) =>
+        setStage(
+          s === "Downloading plugin resources"
+            ? zh
+              ? "下载插件资源…"
+              : "Downloading resources…"
+            : s === "Downloading and verifying pinned wheels"
+              ? zh
+                ? "下载并验证依赖…"
+                : "Checking dependencies…"
+              : s === "Downloading managed Python"
+                ? zh
+                  ? "下载运行组件…"
+                  : "Downloading runtime…"
+                : "",
+        );
+      const info = await invoke<{ python?: string }>("runtime", {
+        action: "check",
+        info: null,
+        progress,
+      });
+      if (!mounted.current) return;
+      if (!info.python) await invoke("runtime", { action: "download", info: null, progress });
+      if (!mounted.current) return;
+      await invoke("runtime", { action: "prepare", info: [p.name, p.digest], progress });
+      await send({ op: "snapshot" });
+    } catch (e) {
+      fail(tr(String(e)));
+    } finally {
+      prepare(false);
+    }
+  };
   const save = async (start: boolean) => {
+    if (savingImages || preparing || (start && needsSetup)) return;
     if (await send({ op: "save", config: c, start })) close();
   };
   return (
@@ -240,53 +289,74 @@ export function Editor({
     >
       <div className="editor-body">
         <div className="page-side">
-          {p.description !== p.name && <p>{p.description}</p>}
+          {p.description !== p.name && <p>{caption(p.description)}</p>}
+          {p.digest && p.api === 2 && p.files.includes("reference-images") && (
+            <ReferenceImages
+              key={p.digest}
+              p={p}
+              running={data.library.scenes[data.library.active].instances.some(
+                (i) =>
+                  i.plugin === p.name &&
+                  ["running", "starting", "waiting"].includes(data.states[i.id]?.state),
+              )}
+              locked={savingImages || preparing}
+              onBusy={setSavingImages}
+            />
+          )}
           {p.runtime === "html" && !data.policyInvalid && !data.revoked?.includes(p.digest!) && (
             <PagePreview plugin={p} settings={defaultsFor(p, c.settings)} />
           )}
-          <label>
-            {tr("Instance name")}
-            <input
-              required
-              maxLength={60}
-              value={c.name}
-              onChange={(e) => change({ name: e.target.value })}
-            />
-          </label>
-          <details
-            className="binding"
-            open={c.application ? true : undefined}
-            onToggle={(e) => {
-              if (e.currentTarget.open && !apps.length) void loadApps();
-            }}
-          >
+          <details open={p.runtime !== "html" || undefined} className="binding">
             <summary>
-              {zh ? "前台应用" : "Foreground app"} ·{" "}
-              {c.application?.split(/[\\/]/).pop() || (zh ? "不限" : "Any")}
+              {zh ? "名称和显示条件" : "Name and visibility"}
+              {c.application && " · " + c.application.split(/[\\/]/).pop()}
             </summary>
-            <div className="setting-row">
-              <select
-                title={c.application}
-                aria-label="Foreground app"
-                value={c.application ?? ""}
-                onChange={(e) => change({ application: e.target.value || undefined })}
-              >
-                <option value="">{zh ? "不限应用" : "Any app"}</option>
-                {[...new Set([...(c.application ? [c.application] : []), ...apps])].map((path) => (
-                  <option key={path} value={path} title={path}>
-                    {path.split(/[\\/]/).pop()} · {path}
-                  </option>
-                ))}
-              </select>
-              <button type="button" onClick={() => void loadApps()}>
-                {zh ? "刷新" : "Refresh"}
-              </button>
-            </div>
-            <p>
-              {zh
-                ? "绑定后，切出时停止实例，返回时自动重启。采集仍按屏幕坐标进行，可能包含遮挡窗口。"
-                : "Stops on focus loss and restarts on return. Capture uses screen coordinates and may include overlapping windows."}
-            </p>
+            <label>
+              {tr("Instance name")}
+              <input
+                required
+                maxLength={60}
+                value={c.name}
+                onChange={(e) => change({ name: e.target.value })}
+              />
+            </label>
+            <details
+              className="binding"
+              open={c.application ? true : undefined}
+              onToggle={(e) => {
+                if (e.currentTarget.open && !apps.length) void loadApps();
+              }}
+            >
+              <summary>
+                {zh ? "前台应用" : "Foreground app"} ·{" "}
+                {c.application?.split(/[\\/]/).pop() || (zh ? "不限" : "Any")}
+              </summary>
+              <div className="setting-row">
+                <select
+                  title={c.application}
+                  aria-label="Foreground app"
+                  value={c.application ?? ""}
+                  onChange={(e) => change({ application: e.target.value || undefined })}
+                >
+                  <option value="">{zh ? "不限应用" : "Any app"}</option>
+                  {[...new Set([...(c.application ? [c.application] : []), ...apps])].map((path) => (
+                    <option key={path} value={path} title={path}>
+                      {path.split(/[\\/]/).pop()} · {path}
+                    </option>
+                  ))}
+                </select>
+                <button type="button" onClick={() => void loadApps()}>
+                  {zh ? "刷新" : "Refresh"}
+                </button>
+              </div>
+              <p>
+                {zh
+                  ? "切到其他应用时停止，返回后重启。"
+                  : "Stops when you switch away and restarts when you return."}
+                {["screen", "region"].includes(p.input) &&
+                  (zh ? "采集范围内可能包含遮挡窗口。" : "Capture may include overlapping windows.")}
+              </p>
+            </details>
           </details>
           <div className="fields">
             {p.input !== "none" && (
@@ -457,31 +527,56 @@ export function Editor({
             {tr("Plugin settings changed. Check the updated defaults before saving.")}
           </p>
         )}
-        {(error || pickError) && (
+        {(failure || error || pickError) && (
           <p className="warn" role="status">
-            {pickError || error}
+            {failure || pickError || error}
           </p>
         )}
         <div className="actions">
           <span className="trust">
-            {p.runtime === "html"
-              ? tr("Only run trusted HTML. The plugin draws its own layer.")
-              : p.digest
-                ? zh
-                  ? "运行于 Windows AppContainer"
-                  : "Runs in Windows AppContainer"
-                : tr("Only run trusted Python code. Access declarations are not enforced.")}
+            {needsSetup || preparing
+              ? zh
+                ? "首次使用需联网下载组件。完成后再启动。"
+                : "Download required before first use. Start when ready."
+              : zh
+                ? "只启动你信任的插件。"
+                : "Start only plugins you trust."}
           </span>
-          <button>{active ? tr("Save & stop") : tr("Save only")}</button>
-          <button className="primary" id="launch">
-            {c.id
-              ? !active
-                ? tr("Save & start")
-                : p.runtime === "html"
-                  ? tr("Save & apply")
-                  : tr("Save & restart")
-              : tr("Add & start")}
+          <button disabled={preparing || savingImages}>
+            {active ? tr("Save & stop") : tr("Save only")}
           </button>
+          {needsSetup || preparing ? (
+            <button
+              className="primary"
+              type="button"
+              disabled={preparing || savingImages}
+              key="prepare"
+              onClick={(event) => {
+                event.preventDefault();
+                void preparePlugin();
+              }}
+            >
+              {preparing && stage
+                ? stage
+                : preparing
+                  ? zh
+                    ? "正在准备…"
+                    : "Preparing…"
+                  : zh
+                    ? "下载所需组件"
+                    : "Download components"}
+            </button>
+          ) : (
+            <button disabled={savingImages} key="launch" className="primary" id="launch">
+              {c.id
+                ? !active
+                  ? tr("Save & start")
+                  : p.runtime === "html"
+                    ? tr("Save & apply")
+                    : tr("Save & restart")
+                : tr("Add & start")}
+            </button>
+          )}
         </div>
       </div>
     </form>

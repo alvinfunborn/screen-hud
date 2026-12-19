@@ -19,9 +19,9 @@ impl Host {
             ensure!(
                 self.desktop.developer
                     && s.plugin.digest.is_none()
-                    && s.plugin.spec.api == 1
+                    && s.plugin.spec.api >= 1
                     && self.approved.contains(&id),
-                "Hot reload requires an approved local API 1 plugin"
+                "Hot reload requires an approved local SDK plugin"
             );
             self.watch.ids.insert(id);
         } else {

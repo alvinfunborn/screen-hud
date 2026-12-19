@@ -29,7 +29,7 @@ async function check() {
         : { api: 0, input: "screen", output: "layer", trigger: "live", interval: 16, options: {} };
       return { name, path: "plugins/" + name, ...spec };
     });
-    const catalog = JSON.parse(fs.readFileSync("distribution/offline.json", "utf8")).map(
+    const catalog = JSON.parse(fs.readFileSync("tests/fixtures/layers.json", "utf8")).map(
       ({ payload, sha256 }) => {
         const { manifest: spec, html } = JSON.parse(payload);
         return {
@@ -64,13 +64,29 @@ async function check() {
           dropped: 0,
           library: { active: 0, scenes: [{ name: "Workspace", instances }] },
         };
+        window.requireComponent = () => {
+          const clock = plugins.find((p) => p.name === "Clock");
+          clock.digest = "local-test";
+          for(const state of Object.values(d.states)) state.state="stopped";
+          clock.api = 2;
+          clock.files = ["reference-images"];
+          d.needsSetup = ["Clock"];
+          window.actions = [];
+        };
         window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
         window.__TAURI_INTERNALS__ = {
           metadata: { currentWindow: { label: "main" } },
           transformCallback: () => 1,
           invoke: async (cmd, args = {}) => {
             if (cmd === "shortcuts") return { bindings: [], active: [] };
-            if (cmd === "runtime") return { python: "3.13.3", uv: true };
+            if (cmd === "runtime") {
+              if (window.actions) {
+                window.actions.push(args.action);
+                if (args.action === "prepare") d.needsSetup = [];
+                return {};
+              }
+              return { python: "3.13.3" };
+            }
             if (cmd === "finish_selection") {
               window.selectionResult = args;
               return;
@@ -85,6 +101,10 @@ async function check() {
             if (cmd !== "host") return;
             const { request } = args;
             const { op, config, id, start } = request;
+            if (op === "references") {
+              if(request.images) window.references = request.images;
+              return window.references?.length ?? 0;
+            }
             if (op === "applications") return ["C:\\Games\\Example.exe"];
             if (op === "scene" && request.action === "bind")
               d.library.scenes[0].application = request.application;
@@ -150,10 +170,20 @@ async function check() {
     await p.getByText("Allow automatic switching").waitFor();
     await p.keyboard.press("Escape");
     await click("Settings");
-    await p.getByText("Python · 3.13.3").waitFor();
+    assert.equal(await p.getByText(/Python|AppContainer|legacy plugins/).count(), 0);
     await p.getByLabel("Language").selectOption("zh");
     await p.getByText("全局快捷键").waitFor();
     await shot("preferences");
+    await click("开发者");
+    await p.getByLabel("加载本地插件").click();
+    const confirmDev = p.getByRole("button", { name: "确认更改" });
+    await confirmDev.waitFor();
+    assert(
+      await confirmDev.evaluate(
+        (el) => el.getBoundingClientRect().bottom <= el.closest("dialog").getBoundingClientRect().bottom,
+      ),
+    );
+    await click("取消");
     await p.keyboard.press("Escape");
     await click("设置");
     await p.getByLabel("Language").selectOption("en");
@@ -167,6 +197,9 @@ async function check() {
     await click("Browse plugins");
     await p.getByLabel("Search library").fill("no-such-entry");
     await p.getByText("No matching plugins", { exact: true }).waitFor();
+    await p.getByLabel("Search library").fill("准星 html");
+    await p.getByText("Custom crosshair", { exact: true }).waitFor();
+    assert.equal(await p.locator(".package-row").count(), 1);
     await p.getByLabel("Search library").fill("");
     await click("GitHub");
     const repo = p.getByLabel("GitHub repository");
@@ -184,6 +217,10 @@ async function check() {
     await p.getByLabel("Search index").fill("crosshair");
     await click("Download & review");
     await p.getByText(/studio\/plugins · index studio\/index/).waitFor();
+    await p.getByText(/Input · No capture · Output · Desktop layer/).waitFor();
+    await click("Back");
+    assert.equal(await p.getByLabel("Search index").inputValue(), "crosshair");
+    await p.getByText("Download & review").waitFor();
     await p.keyboard.press("Escape");
     await search.fill("missing plugin");
     await click("Clear search");
@@ -213,7 +250,7 @@ async function check() {
     await click("Hide all layers · input continues");
     await click("Show all layers");
     await click("Position Clock");
-    await p.getByRole("slider",{name:/Layer zoom/}).fill("150");
+    await p.getByRole("slider", { name: /Layer zoom/ }).fill("150");
     await p.getByText("Layer zoom · 150%").waitFor();
     await click("Move on desktop");
     await click("Pause Build indicator");
@@ -264,9 +301,9 @@ async function check() {
     await p.setViewportSize({ width: 1020, height: 660 });
     await p.frameLocator(".page-preview").first().locator("canvas").waitFor();
     await shot("library");
-    await p.getByRole("button", { name: "Review", exact: true }).first().click();
-    await click("Install");
-    await click("Add to scene");
+    await p.getByRole("button", { name: "Install & customize", exact: true }).first().click();
+    await p.getByText("Add & start").waitFor();
+    assert(!/HTML|Python|AppContainer/.test(await p.getByRole("dialog").innerText()));
     const canvas = p.frameLocator(".page-preview").locator("canvas");
     await canvas.waitFor();
     const gap = p.getByRole("slider", { name: "Gap (px)" });
@@ -320,6 +357,27 @@ async function check() {
     await click("Install");
     await click("Review settings");
     assert.equal(await gap.inputValue(), "6");
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => window.requireComponent());
+    await click("Rescan plugins");
+    await click("Clock");
+    await p.getByLabel("Instance name").fill("Keep settings");
+    const photo=await p.evaluate(()=>{
+      const canvas=document.createElement("canvas");
+      canvas.width=800; canvas.height=600;
+      return canvas.toDataURL().split(",")[1];
+    });
+    await p.locator('input[accept="image/jpeg,image/png"]').setInputFiles({
+      name:"test.png", mimeType:"image/png", buffer:Buffer.from(photo,"base64")
+    });
+    await p.getByText(/Reference images.*1\/8/).waitFor();
+    assert.ok(await p.evaluate(()=>window.references[0].startsWith("/9j/")));
+    await click("Clear images");
+    await p.getByText(/Reference images.*0\/8/).waitFor();
+    await click("Download components");
+    await p.getByText("Add & start").waitFor();
+    assert.equal(await p.getByLabel("Instance name").inputValue(), "Keep settings");
+    assert.deepEqual(await p.evaluate(() => window.actions), ["check", "download", "prepare"]);
     await p.keyboard.press("Escape");
     await p.addInitScript(() => {
       window.screenHudSize = [1500, 1000];
@@ -377,6 +435,13 @@ async function check() {
     assert.equal((await p.locator(".box").boundingBox()).width, 150);
     await p.evaluate(() => window.renderLayers([]));
     assert.equal(await p.locator(".layer").count(), 0);
+    const demo = JSON.parse(JSON.parse(fs.readFileSync("distribution/offline.json","utf8"))[0].payload);
+    assert.equal(demo.manifest.id, "org.screenhud.helloworld");
+    await p.evaluate((html) => window.renderLayers([{id:20,page:true,serial:1,x:50,y:50,html,
+      settings:{message:"Hello <i>World</i>",size:18,color:"#ffffff",time:false}}]),demo.html);
+    await p.frameLocator("iframe").getByText("Hello <i>World</i>").waitFor();
+    assert.equal(await p.frameLocator("iframe").locator("time").isVisible(),false);
+    await p.evaluate(() => window.renderLayers([]));
     const spec = catalog[0];
     const settings = Object.fromEntries(Object.entries(spec.settings).map(([k, v]) => [k, v.default]));
     const layer = { id: 3, serial: 1, page: true, settings, x: 50, y: 50 };

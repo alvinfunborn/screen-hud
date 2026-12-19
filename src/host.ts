@@ -1,4 +1,4 @@
-import { tr } from "./i18n";
+import { tr, pluginLabel } from "./i18n";
 export type Rect = { x: number; y: number; width: number; height: number };
 export type Display = Rect & { id: number; key: string; scale_factor: number };
 export type Settings = Record<string, string | number | boolean>;
@@ -69,6 +69,7 @@ export type Plugin = {
   output: string;
   network: string[];
   files: string[];
+  resources?: Record<string, { source: string; path: string; sha256: string; bytes: number }>;
   dependencies: string[];
   options: Record<string, string[]>;
 };
@@ -116,6 +117,8 @@ export type Snapshot = {
   policyInvalid?: boolean;
   revision: number;
   watching?: number[];
+  developerFolder?: string;
+  needsSetup?: string[];
   following?: boolean;
   hiddenAll?: boolean;
   recentExclusive?: boolean;
@@ -175,7 +178,7 @@ export function defaultInstance(d: Snapshot, p: Plugin, key: string | null): Ins
   const m = d.displays.find((m) => m.key === key) ?? d.displays[0];
   const display = m?.key ?? null;
   return {
-    name: availableName(d, p.title || p.name),
+    name: availableName(d, pluginLabel(p.title || p.name)),
     plugin: p.name,
     id: 0,
     source: p.input === "none" ? null : display,

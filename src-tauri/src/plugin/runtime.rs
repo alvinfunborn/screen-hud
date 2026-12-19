@@ -48,6 +48,10 @@ pub fn needs_setup(p: &super::Plugin) -> bool {
     p.spec.runtime != "html"
         && p.digest.as_ref().is_some_and(|d| {
             !installed()
+                || p.spec
+                    .resources
+                    .values()
+                    .any(|m| !super::assets::resource_path(&environment(&p.path, d), m).is_file())
                 || !p.spec.dependencies.is_empty()
                     && (!environment(&p.path, d).join(".dependencies").is_file()
                         || !environment(&p.path, d).join("wheels").is_dir())
@@ -90,14 +94,17 @@ pub fn validate_wheels(requirements: &[String]) -> Result<()> {
     );
     Ok(())
 }
-fn fetch(url: &str, hash: &str, dest: &Path) -> Result<()> {
-    let valid = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes)) == hash;
+fn fetch(url: &str, hash: &str, dest: &Path, expected: Option<usize>) -> Result<()> {
+    let valid = |bytes: &[u8]| {
+        expected.is_none_or(|n| bytes.len() == n) && format!("{:x}", Sha256::digest(bytes)) == hash
+    };
     if fs::read(dest).is_ok_and(|bytes| valid(&bytes)) {
         return Ok(());
     }
     let bytes = tauri::async_runtime::block_on(async {
         let mut response = reqwest::Client::builder()
             .https_only(true)
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(150))
             .build()?
             .get(url)
@@ -107,7 +114,7 @@ fn fetch(url: &str, hash: &str, dest: &Path) -> Result<()> {
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await? {
             ensure!(
-                bytes.len() + chunk.len() <= 24 * 1024 * 1024,
+                bytes.len() + chunk.len() <= expected.unwrap_or(24 * 1024 * 1024),
                 "Runtime download too large"
             );
             bytes.extend_from_slice(&chunk);
@@ -128,7 +135,7 @@ fn install() -> Result<()> {
     let root = root();
     fs::create_dir_all(&root)?;
     let archive = root.join("python-3.13.13.zip");
-    fetch(PY_URL, PY_HASH, &archive)?;
+    fetch(PY_URL, PY_HASH, &archive, None)?;
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos()
@@ -259,6 +266,22 @@ fn prepare(
     let requirements = &p.spec.dependencies;
     validate_wheels(requirements)?;
     let target = environment(&p.path, &digest);
+    fs::create_dir_all(&target)?;
+    for resource in p.spec.resources.values() {
+        step("Downloading plugin resources");
+        let base = if resource.source == "github-lfs" {
+            "https://media.githubusercontent.com/media"
+        } else {
+            "https://raw.githubusercontent.com"
+        };
+        fs::create_dir_all(target.join("resources"))?;
+        fetch(
+            &format!("{}/{}", base, resource.path),
+            &resource.sha256,
+            &super::assets::resource_path(&target, resource),
+            Some(resource.bytes as usize),
+        )?;
+    }
     step("Preparing Windows AppContainer");
     ensure!(
         broker(&digest, &target)
@@ -271,7 +294,7 @@ fn prepare(
     if !requirements.is_empty() {
         step("Downloading and verifying pinned wheels");
         let pip = root().join("pip-26.0.1.whl");
-        fetch(PIP_URL, PIP_HASH, &pip)?;
+        fetch(PIP_URL, PIP_HASH, &pip, None)?;
         let req = target.join("locked.txt");
         fs::write(&req, requirements.join("\n"))?;
         let wheels = target.join("wheels");
@@ -283,6 +306,22 @@ fn prepare(
         ensure!(
             result.status.success(),
             "Wheel setup failed. Check hashes, network and Python compatibility."
+        );
+        // pip moves packages out of a private temporary directory. Restore
+        // inheritance on the new wheel tree only, before making it active.
+        let icacls = PathBuf::from(
+            std::env::var_os("SystemRoot")
+                .ok_or_else(|| anyhow::anyhow!("Windows path unavailable"))?,
+        )
+        .join("System32/icacls.exe");
+        ensure!(
+            command(icacls)
+                .arg(&staging)
+                .args(["/reset", "/T", "/L", "/Q"])
+                .output()?
+                .status
+                .success(),
+            "Unable to prepare isolated dependency access"
         );
         if wheels.exists() {
             fs::remove_dir_all(&wheels)?;

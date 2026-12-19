@@ -20,8 +20,9 @@ try {
  const main=d.displays.find(m=>m.x===0 && m.y===0);
  if(!main||d.desktop.developer||d.bridge)throw Error("Expected primary display and clean profile");
  await call("desktop",{desktop:{...d.desktop,exclude:options.exclude}});
- const p=(await call("catalog")).find(p=>p.name==="org.screenhud.focusring");
- await call("install",{bundled:p.name,plugin:p.name,digest:p.digest});
+ const raw=await (await fetch("/focus-package")).text();
+    const p=await call("inspect",{package:raw});
+ await call("install",{package:raw,plugin:p.name,digest:p.digest});
  await send({ready:true,width:main.width,height:main.height});
  const deadline=performance.now()+options.wait*1000;
  let application;
