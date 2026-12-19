@@ -31,6 +31,46 @@ fn select(release: &Value) -> Result<Option<(String, String, String)>> {
     );
     Ok(Some((tag.into(), filename, digest.into())))
 }
+// Public release downloads remain available when GitHub's anonymous metadata quota is exhausted.
+// Derive only the canonical installer name. Never accept a URL or a relative path from the asset.
+fn checksum_release(text: &str) -> Result<Value> {
+    let mut result = None;
+    for line in text.lines() {
+        let Some((digest, filename)) = line.split_once("  ") else {
+            continue;
+        };
+        let Some(version) = filename
+            .strip_prefix("screen-hud_")
+            .and_then(|s| s.strip_suffix("_x64-setup.exe"))
+        else {
+            continue;
+        };
+        let v = semver::Version::parse(version)?;
+        ensure!(
+            v.pre.is_empty() && v.build.is_empty() && v.to_string() == version,
+            "Invalid installer version"
+        );
+        ensure!(
+            result.is_none() && digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()),
+            "Invalid installer checksum list"
+        );
+        result = Some(
+            json!({"tag_name":format!("v{v}"),"assets":[{"name":filename,"digest":format!("sha256:{}",digest.to_ascii_lowercase())}]}),
+        );
+    }
+    result.ok_or_else(|| anyhow::anyhow!("No installer checksum in release"))
+}
+async fn limited(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.without_url())? {
+        ensure!(
+            bytes.len() + chunk.len() <= limit,
+            "Release metadata too large"
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
 async fn check(download: Option<String>) -> Result<Value> {
     let client = reqwest::Client::builder()
         .https_only(true)
@@ -47,9 +87,28 @@ async fn check(download: Option<String>) -> Result<Value> {
     if response.status() == 404 {
         return Ok(info);
     }
-    let bytes = response.error_for_status()?.bytes().await?;
-    ensure!(bytes.len() < 2_000_000, "Release metadata too large");
-    let Some((tag, name, digest)) = select(&serde_json::from_slice(&bytes)?)? else {
+    let release = if response.status() == 429
+        || (response.status() == 403
+            && response
+                .headers()
+                .get("x-ratelimit-remaining")
+                .is_some_and(|v| v == "0"))
+    {
+        let sums = client
+            .get(format!(
+                "https://github.com/{REPO}/releases/latest/download/SHA256SUMS.txt"
+            ))
+            .send()
+            .await
+            .map_err(|e| e.without_url())?
+            .error_for_status()
+            .map_err(|e| e.without_url())?;
+        info["source"] = json!("release-checksums");
+        checksum_release(std::str::from_utf8(&limited(sums, 64 * 1024).await?)?)?
+    } else {
+        serde_json::from_slice(&limited(response.error_for_status()?, 2_000_000).await?)?
+    };
+    let Some((tag, name, digest)) = select(&release)? else {
         return Ok(info);
     };
     info["available"] = json!(tag);
@@ -103,6 +162,21 @@ pub async fn updates(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn release_checksums_only_accept_one_canonical_installer() {
+        let line = format!("{}  screen-hud_9.0.0_x64-setup.exe", "b".repeat(64));
+        let r = checksum_release(&format!("{line}\r\n{}  portable.zip\n", "a".repeat(64))).unwrap();
+        assert_eq!(select(&r).unwrap().unwrap().0, "v9.0.0");
+        for invalid in [
+            line.replace("9.0.0", "../9.0.0"),
+            line.replace("9.0.0", "9.0.0-alpha"),
+            line.replace("bbb", "!"),
+            format!("{line}\n{line}"),
+            "".into(),
+        ] {
+            assert!(checksum_release(&invalid).is_err());
+        }
+    }
     #[test]
     fn host_updates_require_matching_installer() {
         let mut release = json!({"tag_name":"v9.0.0","assets":[{"name":"screen-hud_9.0.0_x64-setup.exe","digest":format!("sha256:{}","a".repeat(64))}]});

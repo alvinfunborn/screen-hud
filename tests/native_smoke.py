@@ -159,6 +159,12 @@ try {
     await send({managedLifecycle:true});
   }
   await call("bridge",{enabled:true});
+  const live = await call("snapshot");
+  for (const exclude of [false,true]) {
+    const after=await call("desktop",{desktop:{...live.desktop,exclude}});
+    if(!after.bridge||after.desktop.exclude!==exclude||after.states[2].session!==live.states[2].session)
+      throw Error("Changing capture exclusion interrupted MCP or the active session");
+  }
   await send({mcp:true});
   for(let i=0;i<60;i++){
     await sleep(250);

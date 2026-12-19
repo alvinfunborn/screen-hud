@@ -424,6 +424,13 @@ function App() {
           </button>
         </h2>
         <div className="instances">
+          {d.recentExclusive && (
+            <button className="notice warn" onClick={() => preferences("privacy")}>
+              {zh
+                ? "刚检测到独占全屏，HUD 可能被遮挡。请改用无边框全屏或输出到副屏。"
+                : "Exclusive fullscreen detected recently. If the HUD is missing, try borderless mode or another display."}
+            </button>
+          )}
           {conflict && (
             <button className="notice warn" onClick={() => preferences()}>
               {zh ? "快捷键被占用，点此更换" : "Shortcut unavailable · change binding"}

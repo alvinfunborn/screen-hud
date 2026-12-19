@@ -114,6 +114,7 @@ export type Snapshot = {
   policyInvalid?: boolean;
   revision: number;
   hiddenAll?: boolean;
+  recentExclusive?: boolean;
   revoked?: string[];
   recovery?: string;
   partial?: boolean;

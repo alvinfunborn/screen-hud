@@ -433,6 +433,27 @@ fn page_install_lifecycle_no_worker_or_capture() {
     assert!(h.captures.is_empty() && h.counts.is_empty());
     assert_eq!(s.delivered, 0);
     let serial = s.serial;
+    let session = s.id;
+    for exclude in [false, true] {
+        let mut next = json!(h.desktop);
+        next["exclude"] = json!(exclude);
+        h.command(json!({"op":"desktop","desktop":next}), 0, false)
+            .unwrap();
+        assert_eq!(h.sessions[&1].id, session);
+        assert_eq!(h.desktop.exclude, exclude);
+        assert!(!h.surfaces.is_empty());
+    }
+    std::fs::remove_file(root.join("desktop.json")).unwrap();
+    h.fullscreen_hint_until = 60_000;
+    let partial = json!({"op":"snapshot","known":h.revision});
+    assert_eq!(
+        h.command(partial.clone(), 1, false).unwrap()["recentExclusive"],
+        true
+    );
+    assert_eq!(
+        h.command(partial, 60_000, false).unwrap()["recentExclusive"],
+        false
+    );
     let policy =
         json!({"op":"policy","index":include_str!("../../../../distribution/index.example.json")});
     h.command(policy, 0, false).unwrap();

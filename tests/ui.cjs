@@ -56,6 +56,7 @@ async function check() {
             { name: "BadTrigger", message: "plugin.json: trigger must be timer, manual or live" },
           ],
           defaultScale: 100,
+          recentExclusive: true,
           states: {},
           counts: {},
           events: [],
@@ -135,6 +136,10 @@ async function check() {
         await p.screenshot({ path: path.join(process.env.HUD_SHOTS, name + ".png") });
     };
     await p.locator(".screen").first().waitFor();
+    await p.getByRole("button", { name: /Exclusive fullscreen detected/ }).click();
+    await p.getByText("Fullscreen games", { exact: true }).waitFor();
+    await p.getByText(/OBS Display Capture/).waitFor();
+    await p.keyboard.press("Escape");
     await click("Settings");
     await p.getByText("Python · 3.13.3").waitFor();
     await p.getByLabel("Language").selectOption("zh");

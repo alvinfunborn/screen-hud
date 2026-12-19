@@ -82,6 +82,10 @@ pub fn initialize() -> Result<(), Box<dyn std::error::Error>> {
                 let message = rx.recv_timeout(Duration::from_millis(delay));
                 let now = start.elapsed().as_millis() as u64;
                 if now >= refresh {
+                    if !host.hidden_all && !host.surfaces.is_empty() && focus::exclusive_d3d() {
+                        // Leave the hint visible after switching back to the host.
+                        host.fullscreen_hint_until = now + 60_000;
+                    }
                     if let Ok(displays) = monitor::list_monitors() {
                         host.refresh(displays)
                     }
@@ -180,6 +184,7 @@ struct Host {
     waiting_hidden: HashSet<u64>,
     front: Option<String>,
     stable_since: u64,
+    fullscreen_hint_until: u64,
     telemetry: HashMap<String, Value>,
     capturing: bool,
     file: PathBuf,
@@ -232,6 +237,7 @@ impl Host {
             waiting_hidden: HashSet::new(),
             front: None,
             stable_since: 0,
+            fullscreen_hint_until: 0,
             telemetry: HashMap::new(),
             capturing: false,
             policy_invalid: saved.is_err(),
