@@ -3,6 +3,7 @@ mod capture;
 mod control;
 mod focus;
 mod model;
+mod routing;
 mod session;
 use crate::{
     monitor::{monitor, MonitorInfo},
@@ -179,6 +180,7 @@ struct Host {
     armed: HashSet<u64>,
     waiting_hidden: HashSet<u64>,
     front: Option<String>,
+    follow: Option<routing::Routes>,
     stable_since: u64,
     fullscreen_hint_until: u64,
     telemetry: HashMap<String, Value>,
@@ -232,6 +234,7 @@ impl Host {
             armed: HashSet::new(),
             waiting_hidden: HashSet::new(),
             front: None,
+            follow: None,
             stable_since: 0,
             fullscreen_hint_until: 0,
             telemetry: HashMap::new(),
@@ -266,6 +269,9 @@ impl Host {
     fn refresh(&mut self, displays: Vec<MonitorInfo>) {
         if self.displays == displays {
             return;
+        }
+        if self.follow.is_some() {
+            self.stop_all();
         }
         self.geometry += 1;
         self.displays = displays;
@@ -308,6 +314,10 @@ impl Host {
         if self.front != front {
             self.front = front;
             self.stable_since = now;
+        }
+        if self.follow.is_some() {
+            self.route(now);
+            return;
         }
         let ids: Vec<_> = self.armed.iter().copied().collect();
         for id in ids {
@@ -361,10 +371,16 @@ impl Host {
         self.revision += 1;
     }
     fn fail(&mut self, id: u64, e: &str) {
+        self.disable_route_instance(id);
         self.approved.remove(&id);
         self.retire(id, "failed", Some(e), false)
     }
     fn stop_all(&mut self) {
+        if let Some(routes) = self.follow.take() {
+            self.clear_scene();
+            self.lib.active = routes.home;
+            self.front = None;
+        }
         self.bridge = None;
         self.hidden_all = false;
         let ids: Vec<_> = self.lib.current().iter().map(|c| c.id).collect();
@@ -420,7 +436,7 @@ impl Host {
         ensure!(!self.revoked(&p), "Release revoked. Update or uninstall.");
         ensure!(p.unchanged()?, "Plugin changed. Refresh plugins first.");
         c.validate(&p.spec, &self.displays)?;
-        if let Some(app) = c.application.as_ref() {
+        if let Some(app) = c.application.as_ref().filter(|_| self.follow.is_none()) {
             self.armed.insert(id);
             if self.front.as_ref() != Some(app) || now < self.stable_since + 180 {
                 self.status.insert(id,json!({"state":"waiting","pixels":false,"hasLayer":false,"hidden":self.waiting_hidden.contains(&id)}));
@@ -451,7 +467,9 @@ impl Host {
     // Incoming host commands wake the channel immediately. Only pending worker
     // replies need fast polling. A static desktop can sleep between deadlines.
     fn wake_delay(&self, now: u64) -> u64 {
-        let mut delay = if self.armed.is_empty() && self.sessions.values().all(|s| s.view.is_none())
+        let mut delay = if self.follow.is_none()
+            && self.armed.is_empty()
+            && self.sessions.values().all(|s| s.view.is_none())
         {
             100
         } else {
@@ -472,7 +490,7 @@ impl Host {
         delay
     }
     fn tick(&mut self, now: u64) {
-        if !self.armed.is_empty() {
+        if self.follow.is_some() || !self.armed.is_empty() {
             self.dirty_focus(focus::current(), now)
         } else {
             self.front = None;
@@ -616,7 +634,7 @@ impl Host {
                         if STOP_PENDING.load(Ordering::SeqCst) > 0 {
                             continue;
                         }
-                        if self.armed.contains(&id)
+                        if (self.follow.is_some() || self.armed.contains(&id))
                             && (focus_lost || focus::current() != self.front)
                         {
                             focus_lost = true;

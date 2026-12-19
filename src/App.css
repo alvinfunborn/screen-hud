@@ -1293,3 +1293,9 @@ dialog p {
 .preferences select {
   margin: 0;
 }
+
+.scene-rules { padding-bottom: 16px; margin-bottom:16px; border-bottom: 1px solid #344451; }
+.scene-rules select { width:100%; max-width:100%; margin:8px 0; }
+.scene-rule { padding:10px 0; overflow-wrap:anywhere; }
+.scene-rule small { display:block; opacity:.8; margin-top:5px; }
+.placement .other-anchor { transform:translate(-50%,-50%); border-radius:6px; padding:2px 5px; max-width:26%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11px; }

@@ -124,6 +124,8 @@ impl Instance {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Scene {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub application: Option<String>,
     pub name: String,
     pub instances: Vec<Instance>,
 }
@@ -137,6 +139,7 @@ impl Default for Library {
     fn default() -> Self {
         Self {
             scenes: vec![Scene {
+                application: None,
                 name: "Default".into(),
                 instances: Vec::new(),
             }],

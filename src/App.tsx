@@ -8,6 +8,7 @@ import DisplayMap from "./components/DisplayMap";
 import { Icon } from "./components/Icon";
 import { Editor, Layout, Permissions } from "./components/Editor";
 import { Snapshot, Instance, Command, route, defaultInstance, availableName, nextAnchor } from "./host";
+import {SceneRules} from "./components/SceneRules";
 import "./App.css";
 
 type Panel = { title: string; mode: string; instance?: Instance; args?: Record<string, unknown> };
@@ -347,6 +348,7 @@ function App() {
         <div className="toolbar">
           <select
             aria-label={tr("Scene")}
+            disabled={d.following}
             value={active}
             onChange={(e) => scene("select", Number(e.target.value))}
           >
@@ -374,7 +376,7 @@ function App() {
           <div className="actions">
             <button
               className="primary"
-              disabled={!rows.length || running.length === rows.length}
+              disabled={d.following || !rows.length || running.length === rows.length}
               onClick={() => open({ mode: "approve", title: tr("Start scene") })}
             >
               <Icon name="play" />
@@ -384,7 +386,7 @@ function App() {
               disabled={
                 stopping ||
                 (!writing &&
-                  !running.length &&
+                  !d.following && !running.length &&
                   !d.approved.length &&
                   !rows.some((c) => state(c.id).state === "paused") &&
                   !d.bridge)
@@ -424,6 +426,9 @@ function App() {
           </button>
         </h2>
         <div className="instances">
+          {d.following && <button className="notice" onClick={()=>void request({op:"stop_all"})}>
+            {zh?"正在按前台应用切换场景 · 停止并编辑":"Automatic scene switching · Stop to edit"}
+          </button>}
           {d.recentExclusive && (
             <button className="notice warn" onClick={() => preferences("privacy")}>
               {zh
@@ -488,7 +493,7 @@ function App() {
               idx = rows.indexOf(row);
             return (
               <div className="row" key={id}>
-                {row.target && on ? (
+                {row.target && on && !d.following ? (
                   <button
                     className="position-handle"
                     title={zh ? "移动图层" : "Position layer"}
@@ -523,7 +528,7 @@ function App() {
                         : tr(s.state)}
                 </span>
                 <div className="tools">
-                  {blocked ? (
+                  {d.following ? <small>{zh?"自动切换":"Automatic"}</small> : blocked ? (
                     <button className="run" onClick={() => repair(row)}>
                       {missing
                         ? tr("Restore")
@@ -666,7 +671,7 @@ function App() {
           {panel.mode === "editor" && c && plugin && (
             <Editor data={d} initial={c} error={error} p={plugin} send={request} close={close} />
           )}
-          {panel.mode === "layout" && c && <Layout initial={c} send={request} close={close} />}
+          {panel.mode === "layout" && c && <Layout data={d} initial={c} send={request} close={close} />}
           {panel.mode === "manage" && c && (
             <>
               <Permissions data={d} c={c} />
@@ -789,7 +794,8 @@ function App() {
               )}
             </>
           )}
-          {panel.mode === "scene" && (
+          {panel.mode === "scene" && <SceneRules data={d} send={request} done={confirm}/>}
+          {panel.mode === "scene" && !d.following && (
             <>
               <label>
                 {tr("Scene name")}

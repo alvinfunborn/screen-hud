@@ -35,11 +35,18 @@ try {
  const config={id:0,plugin:p.name,name:"Foreground test",application,source:null,target:main.key,
     region:null,interval:0,trigger:"page",scale:100,x:20,y:20,
     settings:{color:"#ff00e7",radius:32,stroke:8,shadow:false}};
- await call("save",{config,start:true});
+ if(options.follow){
+   await call("scene",{action:"create",name:"Fullscreen"});
+   await call("save",{config:{...config,application:null},start:false});
+   await call("scene",{action:"bind",application});
+   const home=await call("scene",{action:"select",index:0});
+   await call("follow",{approve:true,revision:home.revision});
+ }else await call("save",{config,start:true});
  let prev="",started=0,phase=0,losses=0,session,exclusive=false;
  while(performance.now()<deadline){
    const s=await call("snapshot");
-   const c=s.states[1];
+   if(options.follow && (!s.following || (s.library.active===0 && s.states[1]?.hasLayer)))throw Error("Bad routing");
+   const c=s.states[1]??{state:"waiting"};
    if(s.recentExclusive && !exclusive){exclusive=true;await send({exclusive:true})}
    if(Object.keys(s.counts).length)throw Error("Unexpected input");
    if(c.state!==prev){
@@ -95,6 +102,7 @@ def main():
     mode.add_argument("--live", action="store_true", help="Toggle capture exclusion in place instead of hiding")
     mode.add_argument("--expect-occlusion", action="store_true",
                       help="Require both the exclusive Direct3D warning and an absent marker")
+    parser.add_argument("--follow",action="store_true",help="Bind a second scene to the app and switch automatically")
     parser.add_argument("--switches", type=int, default=0)
     parser.add_argument("--seconds", type=int, default=5)
     parser.add_argument("--wait", type=int, default=90)

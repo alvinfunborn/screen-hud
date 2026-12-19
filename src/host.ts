@@ -115,6 +115,7 @@ export type Snapshot = {
   lastSync?: number;
   policyInvalid?: boolean;
   revision: number;
+  following?: boolean;
   hiddenAll?: boolean;
   recentExclusive?: boolean;
   revoked?: string[];
@@ -130,7 +131,7 @@ export type Snapshot = {
   states: Record<number, State>;
   counts: Record<string, number>;
   defaultScale: number;
-  library: { active: number; scenes: { name: string; instances: Instance[] }[] };
+  library: { active: number; scenes: { name: string; application?: string; instances: Instance[] }[] };
   events: { id: number; time: number; message: string }[];
   dropped: number;
 };

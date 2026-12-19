@@ -85,6 +85,8 @@ async function check() {
             if (cmd !== "host") return;
             const { request } = args;
             const { op, config, id, start } = request;
+            if (op === "applications")return ["C:\\Games\\Example.exe"];
+            if (op === "scene" && request.action==="bind") d.library.scenes[0].application=request.application;
             if (op === "inspect" && request.package === "test-package")
               return structuredClone(catalog[0]);
             if (op === "uninstall") {
@@ -139,6 +141,12 @@ async function check() {
     await p.getByRole("button", { name: /Exclusive fullscreen detected/ }).click();
     await p.getByText("Fullscreen games", { exact: true }).waitFor();
     await p.getByText(/OBS Display Capture/).waitFor();
+    await p.keyboard.press("Escape");
+    await click("Manage scenes");
+    await p.getByLabel("App for this scene").selectOption({index:1});
+    await click("Save binding");
+    await click("Review automatic switching");
+    await p.getByText("Allow automatic switching").waitFor();
     await p.keyboard.press("Escape");
     await click("Settings");
     await p.getByText("Python · 3.13.3").waitFor();
