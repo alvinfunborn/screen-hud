@@ -5,6 +5,7 @@ impl Host {
         if self.follow.is_some() {
             self.stop_all();
         }
+        self.watch = Default::default();
         (self.plugins, self.issues) = catalog;
         for id in self.armed.clone() {
             self.retire(id, "paused", Some("Review after scan"), false);
@@ -65,6 +66,7 @@ impl Host {
                     Some((c.id, reason))
                 })
                 .collect();
+            result["watching"] = json!(self.watch.ids);
             result["following"] = json!(self.follow.is_some());
             result["desktop"] = json!(self.desktop);
             result["lastSync"] = json!(std::fs::metadata(
@@ -107,6 +109,7 @@ impl Host {
     }
     pub(super) fn clear_scene(&mut self) {
         self.anchor = None;
+        self.watch = Default::default();
         self.armed.clear();
         self.waiting_hidden.clear();
         self.sessions.clear();
@@ -171,6 +174,7 @@ impl Host {
                 );
                 self.enable_routes(now)?;
             }
+            "watch" => self.watch_instance(id, v["enabled"] == true)?,
             "applications" => return Ok(json!(focus::apps())),
             "runtime_done" => {
                 self.preparing = false;

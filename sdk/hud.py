@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 TEMPLATE = '''from screenhud import result, text
 
@@ -255,6 +256,29 @@ def pack(path, spec, output):
         with dest.open("xb") as f:
             f.write(data)
     print(f"{dest} · SHA-256 {digest}")
+    return dest, digest
+
+
+def release_kit(path, spec, output, repository):
+    """Prepare a package and registry entry without contacting GitHub."""
+    part = r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,99}"
+    if not repository or not re.fullmatch(part + "/" + part, repository):
+        raise ValueError("Pass --repository owner/name")
+    title = spec.get("title", spec.get("id", ""))
+    if not title.strip() or len(title) > 60:
+        raise ValueError("Registry title must be 1–60 characters")
+    asset, digest = pack(path, spec, output)
+    entry = dict(id=spec["id"], title=title, version=spec["version"], api=1,
+                 runtime=spec.get("runtime", "python"), repository=repository, sha256=digest)
+    dest = asset.with_suffix(".entry.json")
+    data = (json.dumps(entry, ensure_ascii=False, indent=2) + "\n").encode()
+    if dest.exists() and dest.read_bytes() != data:
+        raise ValueError("Entry already exists with different metadata. Choose a different output folder.")
+    if not dest.exists():
+        with dest.open("xb") as f:
+            f.write(data)
+    print(f"Upload {asset.name} to https://github.com/{repository}/releases/tag/v{spec['version']}")
+    print(f"Registry entry: {dest}")
 
 
 def environment(path):
@@ -314,6 +338,7 @@ async def exchange(proc, spec, args):
     header = dict(legacy=not spec["api"], interval=spec["interval"], settings=settings)
     if "ready" not in await request(header):
         raise ValueError("Missing worker handshake")
+    durations = []
     w, h = args.width, args.height
     for seq, raw in enumerate(args.bgra or itertools.repeat(None, args.frames), start=1):
         pixels = b""
@@ -327,10 +352,18 @@ async def exchange(proc, spec, args):
                     source=None if spec["input"] == "none" else "replay", session=1, geometry=1,
                     width=w if spec["input"] != "none" else 0, height=h if spec["input"] != "none" else 0,
                     region=dict(x=0, y=0, width=w, height=h) if pixels else None)
+        start = time.perf_counter_ns()
         result = (await request(meta, pixels))["result"]
+        if args.profile:
+            durations.append((time.perf_counter_ns() - start) / 1e6)
         if result is not None and not isinstance(result, dict):
             raise ValueError("process must return a result or None")
         print(json.dumps(result, ensure_ascii=False))
+    if durations:
+        durations.sort()
+        print(json.dumps({"frames": len(durations), "worker_roundtrip_ms": {
+            f"p{q}": round(durations[math.ceil(len(durations)*q/100) - 1], 3)
+            for q in (50, 95, 99)}}), file=sys.stderr)
     proc.stdin.close()
     if await proc.wait():
         raise RuntimeError("Worker exited with an error")
@@ -365,7 +398,9 @@ async def replay(path, spec, args):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["new", "check", "replay", "pack", "env"])
+    parser.add_argument("command", choices=["new", "check", "replay", "pack", "env", "release"])
+    parser.add_argument("--repository", help="Release repository as owner/name")
+    parser.add_argument("--profile", action="store_true", help="Write worker latency percentiles to stderr")
     parser.add_argument("path", type=Path)
     parser.add_argument("--runtime", choices=["html", "python-html", "python"])
     parser.add_argument("--id", help="Stable package id for new plugins")
@@ -378,6 +413,10 @@ def main():
                         help="Replay with a declared plugin option (repeatable)")
     parser.add_argument("--timeout", type=int, default=30)
     args = parser.parse_args()
+    if args.profile and args.command != "replay":
+        parser.error("--profile is only available for replay")
+    if args.repository and args.command != "release":
+        parser.error("--repository is only available for release")
     if args.set and args.command != "replay":
         parser.error("--set is only available for replay")
     if (args.runtime or args.id) and args.command != "new":
@@ -389,6 +428,8 @@ def main():
             check_id(args.id)
         create(args.path, args.runtime or "python", args.id)
     spec = check(args.path)
+    if args.command == "release":
+        return release_kit(args.path, spec, args.out, args.repository)
     if args.command == "pack":
         return pack(args.path, spec, args.out)
     if args.command == "replay":

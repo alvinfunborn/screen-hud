@@ -8,7 +8,7 @@ import DisplayMap from "./components/DisplayMap";
 import { Icon } from "./components/Icon";
 import { Editor, Layout, Permissions } from "./components/Editor";
 import { Snapshot, Instance, Command, route, defaultInstance, availableName, nextAnchor } from "./host";
-import {SceneRules} from "./components/SceneRules";
+import { SceneRules } from "./components/SceneRules";
 import "./App.css";
 
 type Panel = { title: string; mode: string; instance?: Instance; args?: Record<string, unknown> };
@@ -386,7 +386,8 @@ function App() {
               disabled={
                 stopping ||
                 (!writing &&
-                  !d.following && !running.length &&
+                  !d.following &&
+                  !running.length &&
                   !d.approved.length &&
                   !rows.some((c) => state(c.id).state === "paused") &&
                   !d.bridge)
@@ -426,9 +427,11 @@ function App() {
           </button>
         </h2>
         <div className="instances">
-          {d.following && <button className="notice" onClick={()=>void request({op:"stop_all"})}>
-            {zh?"正在按前台应用切换场景 · 停止并编辑":"Automatic scene switching · Stop to edit"}
-          </button>}
+          {d.following && (
+            <button className="notice" onClick={() => void request({ op: "stop_all" })}>
+              {zh ? "正在按前台应用切换场景 · 停止并编辑" : "Automatic scene switching · Stop to edit"}
+            </button>
+          )}
           {d.recentExclusive && (
             <button className="notice warn" onClick={() => preferences("privacy")}>
               {zh
@@ -528,7 +531,9 @@ function App() {
                         : tr(s.state)}
                 </span>
                 <div className="tools">
-                  {d.following ? <small>{zh?"自动切换":"Automatic"}</small> : blocked ? (
+                  {d.following ? (
+                    <small>{zh ? "自动切换" : "Automatic"}</small>
+                  ) : blocked ? (
                     <button className="run" onClick={() => repair(row)}>
                       {missing
                         ? tr("Restore")
@@ -692,6 +697,27 @@ function App() {
                   </code>
                 </p>
               )}
+              {d.desktop?.developer &&
+                plugin?.api === 1 &&
+                !plugin.digest &&
+                live(c.id) &&
+                !d.following && (
+                  <div className="permissions">
+                    <label className="setting-row">
+                      <input
+                        type="checkbox"
+                        checked={!!d.watching?.includes(c.id)}
+                        onChange={(e) =>
+                          void request({ op: "watch", id: c.id, enabled: e.target.checked })
+                        }
+                      />
+                      {zh ? "热重载此实例" : "Hot reload this instance"}
+                    </label>
+                    {zh
+                      ? "入口文件保存后会重新执行本地代码。仅用于可信目录，停止后关闭。"
+                      : "Saving an entry file reruns local code. Use trusted folders only. Stops with this instance."}
+                  </div>
+                )}
               <div className="menu">
                 <button disabled={!plugin} onClick={() => edit(c)}>
                   {tr("Settings")}
@@ -794,7 +820,7 @@ function App() {
               )}
             </>
           )}
-          {panel.mode === "scene" && <SceneRules data={d} send={request} done={confirm}/>}
+          {panel.mode === "scene" && <SceneRules data={d} send={request} done={confirm} />}
           {panel.mode === "scene" && !d.following && (
             <>
               <label>
@@ -862,10 +888,14 @@ function App() {
                   {tr("Display ")}
                   {m.id + 1} · {d.counts[m.key] ?? 0}
                   {tr(" captures")}
-                  {d.rendering?.[m.key] && <small className="capture-stats">
-                    {zh ? "图层提交 " : "Layer updates "}{d.rendering[m.key].submitted}
-                    {zh ? " · 复用 " : " · reused "}{d.rendering[m.key].reused}
-                  </small>}
+                  {d.rendering?.[m.key] && (
+                    <small className="capture-stats">
+                      {zh ? "图层提交 " : "Layer updates "}
+                      {d.rendering[m.key].submitted}
+                      {zh ? " · 复用 " : " · reused "}
+                      {d.rendering[m.key].reused}
+                    </small>
+                  )}
                   {d.telemetry?.[m.key] && (
                     <small className="capture-stats">
                       {d.telemetry[m.key].backend} · {d.telemetry[m.key].width} ×{" "}

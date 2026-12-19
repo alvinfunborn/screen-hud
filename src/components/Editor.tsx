@@ -499,10 +499,10 @@ export function Layout({
   send: Command;
   close: () => void;
 }) {
-  const rows=data.library.scenes[data.library.active].instances;
-  const display=data.displays.find(m=>m.key===initial.target);
-  const [zoom,setZoom]=useState(initial.zoom??100);
-  const [index,order]=useState(rows.findIndex(row=>row.id===initial.id));
+  const rows = data.library.scenes[data.library.active].instances;
+  const display = data.displays.find((m) => m.key === initial.target);
+  const [zoom, setZoom] = useState(initial.zoom ?? 100);
+  const [index, order] = useState(rows.findIndex((row) => row.id === initial.id));
   const [pos, set] = useState({ x: initial.x, y: initial.y });
   const [issue, fail] = useState("");
   const moveOnDesktop = async () => {
@@ -511,7 +511,8 @@ export function Layout({
         key: initial.target,
         instance: initial.id,
       });
-      if (point && (await send({ op: "move", id: initial.id, zoom, index, x: point.x, y: point.y }))) close();
+      if (point && (await send({ op: "move", id: initial.id, zoom, index, x: point.x, y: point.y })))
+        close();
     } catch (e) {
       fail(String(e));
     }
@@ -528,19 +529,45 @@ export function Layout({
       <p>
         {tr("Drag the anchor. For tracked items this offsets the original position from the center.")}
       </p>
-      <div className="placement" style={{aspectRatio:display?display.width+"/"+display.height:undefined}} onPointerDown={drag} onPointerMove={drag}>
-        {rows.filter(row=>row.id!==initial.id&&row.target===initial.target).map(row=>
-          <span key={row.id} className="other-anchor" style={{left:row.x+"%",top:row.y+"%"}}>{row.name}</span>)}
-        <b style={{ left: pos.x + "%", top: pos.y + "%",scale:String(zoom/100) }} />
+      <div
+        className="placement"
+        style={{ aspectRatio: display ? display.width + "/" + display.height : undefined }}
+        onPointerDown={drag}
+        onPointerMove={drag}
+      >
+        {rows
+          .filter((row) => row.id !== initial.id && row.target === initial.target)
+          .map((row) => (
+            <span key={row.id} className="other-anchor" style={{ left: row.x + "%", top: row.y + "%" }}>
+              {row.name}
+            </span>
+          ))}
+        <b style={{ left: pos.x + "%", top: pos.y + "%", scale: String(zoom / 100) }} />
       </div>
-      <label>{zh?"图层缩放":"Layer zoom"} · {zoom}%
-        <input type="range" min="25" max="300" step="5" value={zoom} onChange={e=>setZoom(+e.target.value)}/>
+      <label>
+        {zh ? "图层缩放" : "Layer zoom"} · {zoom}%
+        <input
+          type="range"
+          min="25"
+          max="300"
+          step="5"
+          value={zoom}
+          onChange={(e) => setZoom(+e.target.value)}
+        />
       </label>
-      {rows.length>1&&<label>{zh?"叠放位置":"Layer order"}
-        <select value={index} onChange={e=>order(+e.target.value)}>
-          {rows.map((_,i)=><option key={i} value={i}>{i+1} / {rows.length} {i===0?(zh?"底层":"Back"):i===rows.length-1?(zh?"顶层":"Front"):""}</option>)}
-        </select>
-      </label>}
+      {rows.length > 1 && (
+        <label>
+          {zh ? "叠放位置" : "Layer order"}
+          <select value={index} onChange={(e) => order(+e.target.value)}>
+            {rows.map((_, i) => (
+              <option key={i} value={i}>
+                {i + 1} / {rows.length}{" "}
+                {i === 0 ? (zh ? "底层" : "Back") : i === rows.length - 1 ? (zh ? "顶层" : "Front") : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {(["x", "y"] as const).map((k) => (
         <label key={k}>
           {k} · {pos[k]}%

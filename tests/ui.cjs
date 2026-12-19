@@ -85,8 +85,9 @@ async function check() {
             if (cmd !== "host") return;
             const { request } = args;
             const { op, config, id, start } = request;
-            if (op === "applications")return ["C:\\Games\\Example.exe"];
-            if (op === "scene" && request.action==="bind") d.library.scenes[0].application=request.application;
+            if (op === "applications") return ["C:\\Games\\Example.exe"];
+            if (op === "scene" && request.action === "bind")
+              d.library.scenes[0].application = request.application;
             if (op === "inspect" && request.package === "test-package")
               return structuredClone(catalog[0]);
             if (op === "uninstall") {
@@ -143,7 +144,7 @@ async function check() {
     await p.getByText(/OBS Display Capture/).waitFor();
     await p.keyboard.press("Escape");
     await click("Manage scenes");
-    await p.getByLabel("App for this scene").selectOption({index:1});
+    await p.getByLabel("App for this scene").selectOption({ index: 1 });
     await click("Save binding");
     await click("Review automatic switching");
     await p.getByText("Allow automatic switching").waitFor();
@@ -164,6 +165,9 @@ async function check() {
     const search = p.getByLabel("Find plugin");
     await shot("empty-host");
     await click("Browse plugins");
+    await p.getByLabel("Search library").fill("no-such-entry");
+    await p.getByText("No matching plugins", { exact: true }).waitFor();
+    await p.getByLabel("Search library").fill("");
     await click("GitHub");
     const repo = p.getByLabel("GitHub repository");
     assert.equal(await repo.inputValue(), "alvinfunborn/screen-hud-registry");
@@ -375,8 +379,8 @@ async function check() {
     const hud = p.frameLocator("iframe").locator("canvas");
     await hud.waitFor();
     await hud.evaluate(() => (window.loadedOnce = true));
-    await p.evaluate(() => window.renderLayers([{id:3,keep:true}]));
-    assert.equal(await hud.evaluate(() => window.loadedOnce),true);
+    await p.evaluate(() => window.renderLayers([{ id: 3, keep: true }]));
+    assert.equal(await hud.evaluate(() => window.loadedOnce), true);
     await p.evaluate((layer) => window.renderLayers([layer]), {
       ...layer,
       serial: 2,

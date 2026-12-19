@@ -106,7 +106,7 @@ export type State = {
   bytes?: number;
 };
 export type Snapshot = {
-  rendering?: Record<string, {submitted:number;reused:number}>;
+  rendering?: Record<string, { submitted: number; reused: number }>;
   telemetry?: Record<
     string,
     { backend: string; read: number; crop: number; p95: number; width: number; height: number }
@@ -115,6 +115,7 @@ export type Snapshot = {
   lastSync?: number;
   policyInvalid?: boolean;
   revision: number;
+  watching?: number[];
   following?: boolean;
   hiddenAll?: boolean;
   recentExclusive?: boolean;

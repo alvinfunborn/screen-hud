@@ -78,6 +78,7 @@ export default function PluginCenter({
   add: (p: Plugin) => void;
 }) {
   const [catalog, setCatalog] = useState<Entry[]>([]);
+  const [filter, setFilter] = useState("");
   const [tab, setTab] = useState<"discover" | "installed" | "registry">("discover");
   const installed = tab === "installed";
   const [choice, review] = useState<Choice>();
@@ -91,6 +92,14 @@ export default function PluginCenter({
       .catch((e) => fail(String(e)));
   }, [data.policyInvalid]);
   const local = data.plugins.filter((p) => p.digest);
+  const matches = (installed ? local : catalog).filter((p) =>
+    restore
+      ? p.name === restore
+      : [p.name, title(p), p.runtime, p.description]
+          .join(" ")
+          .toLowerCase()
+          .includes(filter.trim().toLowerCase()),
+  );
   const current = (p: Plugin) => data.plugins.find((row) => row.name === p.name);
   const choose = (next?: Choice) => {
     fail("");
@@ -145,6 +154,7 @@ export default function PluginCenter({
         })
       ) {
         choose();
+        setFilter("");
         setTab("installed");
       }
     } finally {
@@ -158,7 +168,9 @@ export default function PluginCenter({
       scene.instances.some((i) => i.plugin === p.name),
     );
     const active = data.library.scenes[data.library.active].instances.filter(
-      (i) => i.plugin === p.name && ["running", "starting", "paused"].includes(data.states[i.id]?.state),
+      (i) =>
+        i.plugin === p.name &&
+        ["running", "starting", "paused", "waiting"].includes(data.states[i.id]?.state),
     );
     const python = op === "install" && p.runtime !== "html";
     const label =
@@ -242,6 +254,22 @@ export default function PluginCenter({
           <p className="warn">
             {tr("Stop these instances first · ")}
             {active.map((i) => i.name).join(", ")}
+            <button
+              type="button"
+              disabled={busy || data.following}
+              onClick={async () => {
+                wait(true);
+                try {
+                  for (const instance of active) {
+                    if (!(await send({ op: "stop", id: instance.id }))) break;
+                  }
+                } finally {
+                  wait(false);
+                }
+              }}
+            >
+              {zh ? "停止这些实例" : "Stop these instances"}
+            </button>
           </p>
         )}
         {python && (
@@ -325,64 +353,74 @@ export default function PluginCenter({
               {tr("No matching plugin here. Try GitHub or import its .hudplugin file.")}
             </div>
           )}
-          {(installed ? local : catalog)
-            .filter((p) => !restore || p.name === restore)
-            .map((p: Entry) => {
-              const existing = current(p);
-              const bundled = catalog.find((row) => row.digest === p.digest);
-              const preview = bundled?.preview;
-              const defaults = defaultsFor(p);
-              return (
-                <div className="package-row" key={p.name}>
-                  {preview &&
-                  !data.revoked?.includes(p.digest!) &&
-                  (!existing || existing.digest === p.digest) ? (
-                    <Preview html={preview} settings={defaults} />
-                  ) : (
-                    <Icon name={p.runtime === "html" ? "html" : "plugin"} />
+          {!restore && (
+            <input
+              type="search"
+              aria-label={zh ? "搜索插件库" : "Search library"}
+              placeholder={zh ? "按名称、功能或运行环境搜索" : "Search by name, description or runtime"}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          )}
+          {!restore && filter && !matches.length && (
+            <p role="status">{zh ? "没有匹配的插件" : "No matching plugins"}</p>
+          )}
+          {matches.map((p: Entry) => {
+            const existing = current(p);
+            const bundled = catalog.find((row) => row.digest === p.digest);
+            const preview = bundled?.preview;
+            const defaults = defaultsFor(p);
+            return (
+              <div className="package-row" key={p.name}>
+                {preview &&
+                !data.revoked?.includes(p.digest!) &&
+                (!existing || existing.digest === p.digest) ? (
+                  <Preview html={preview} settings={defaults} />
+                ) : (
+                  <Icon name={p.runtime === "html" ? "html" : "plugin"} />
+                )}
+                <div className="package-info">
+                  <strong>{title(p)}</strong> <small>{p.version}</small>
+                  <p>{installed ? p.name + " · " + p.runtime : p.description}</p>
+                  {!installed && existing && existing.digest !== p.digest && (
+                    <p className="warn">
+                      {tr("Active source · ")}
+                      {existing.digest ? tr("Installed package") : tr("Development folder")} ·{" "}
+                      {existing.version}
+                    </p>
                   )}
-                  <div className="package-info">
-                    <strong>{title(p)}</strong> <small>{p.version}</small>
-                    <p>{installed ? p.name + " · " + p.runtime : p.description}</p>
-                    {!installed && existing && existing.digest !== p.digest && (
-                      <p className="warn">
-                        {tr("Active source · ")}
-                        {existing.digest ? tr("Installed package") : tr("Development folder")} ·{" "}
-                        {existing.version}
-                      </p>
-                    )}
-                    {installed && (
-                      <div className="package-actions">
-                        {p.previous && (
-                          <button onClick={() => choose({ op: "rollback", plugin: p })}>
-                            {tr("Switch to ")}
-                            {p.previous}
-                          </button>
-                        )}
-                        <button onClick={() => choose({ op: "uninstall", plugin: p })}>
-                          {tr("Uninstall")}
+                  {installed && (
+                    <div className="package-actions">
+                      {p.previous && (
+                        <button onClick={() => choose({ op: "rollback", plugin: p })}>
+                          {tr("Switch to ")}
+                          {p.previous}
                         </button>
-                      </div>
-                    )}
-                  </div>
-                  {data.revoked?.includes(p.digest!) ? (
-                    <span className="warn">{zh ? "已撤回" : "Revoked"}</span>
-                  ) : existing &&
-                    (installed ||
-                      existing.digest === p.digest ||
-                      !newer(p.version, existing.version) ||
-                      !existing.digest) ? (
-                    <button className="primary" onClick={() => add(existing)}>
-                      {restore ? tr("Review settings") : tr("Add to scene")}
-                    </button>
-                  ) : (
-                    <button className="primary" onClick={() => choose({ op: "install", plugin: p })}>
-                      {existing ? tr("Review version") : tr("Review")}
-                    </button>
+                      )}
+                      <button onClick={() => choose({ op: "uninstall", plugin: p })}>
+                        {tr("Uninstall")}
+                      </button>
+                    </div>
                   )}
                 </div>
-              );
-            })}
+                {data.revoked?.includes(p.digest!) ? (
+                  <span className="warn">{zh ? "已撤回" : "Revoked"}</span>
+                ) : existing &&
+                  (installed ||
+                    existing.digest === p.digest ||
+                    !newer(p.version, existing.version) ||
+                    !existing.digest) ? (
+                  <button className="primary" onClick={() => add(existing)}>
+                    {restore ? tr("Review settings") : tr("Add to scene")}
+                  </button>
+                ) : (
+                  <button className="primary" onClick={() => choose({ op: "install", plugin: p })}>
+                    {existing ? tr("Review version") : tr("Review")}
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </>
       )}
     </div>

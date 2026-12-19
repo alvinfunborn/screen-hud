@@ -148,7 +148,7 @@ function draw(view: View) {
 }
 
 function renderLayers(layers: Layer[]) {
-  const live = new Set(layers.map(l => l.id));
+  const live = new Set(layers.map((l) => l.id));
   for (const [id, view] of views)
     if (!live.has(id)) {
       clearTimeout(view.timer);

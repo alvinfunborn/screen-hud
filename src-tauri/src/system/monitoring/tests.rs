@@ -755,3 +755,55 @@ fn routes_are_temporary_and_stop_revokes_future_activations() {
     assert!(h.follow.is_none() && h.sessions.is_empty());
     assert!(Host::load(file).unwrap().follow.is_none());
 }
+
+#[test]
+fn reload_is_opt_in_and_never_reauthorizes_manifest_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("Clock");
+    std::fs::create_dir(&dir).unwrap();
+    let clock = plugin("Clock");
+    for file in ["plugin.json", "screen_hud.py"] {
+        std::fs::copy(clock.path.join(file), dir.join(file)).unwrap();
+    }
+    let mut h = Host::load(root.path().join("scenes.json")).unwrap();
+    h.refresh(vec![m()]);
+    let local = Plugin::read(&dir).unwrap();
+    let c = config(&local);
+    h.plugins.insert(local.name.clone(), local);
+    h.lib.edit().push(c);
+    h.approved.insert(1);
+    h.start(1, 0).unwrap();
+    let first = h.sessions[&1].id;
+    let watch = json!({"op":"watch","id":1,"enabled":true});
+    assert!(h.command(watch.clone(), 0, true).is_err());
+    h.command(watch, 0, false).unwrap();
+    let entry = dir.join("screen_hud.py");
+    std::fs::write(
+        &entry,
+        format!(
+            "{}\n# test edit\n",
+            std::fs::read_to_string(&entry).unwrap()
+        ),
+    )
+    .unwrap();
+    for i in 1..100 {
+        h.reload_tick(i * 20);
+        if h.sessions[&1].id != first {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_ne!(h.sessions[&1].id, first);
+    let mut spec = json!(clock.spec);
+    spec["version"] = json!("9.1.0");
+    std::fs::write(dir.join("plugin.json"), spec.to_string()).unwrap();
+    for i in 101..200 {
+        h.reload_tick(i * 20);
+        if h.sessions.is_empty() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(h.sessions.is_empty() && h.watch.ids.is_empty() && h.approved.is_empty());
+    assert_eq!(h.status[&1]["state"], "failed");
+}

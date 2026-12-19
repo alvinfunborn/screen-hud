@@ -3,6 +3,7 @@ mod capture;
 mod control;
 mod focus;
 mod model;
+mod reload;
 mod routing;
 mod session;
 use crate::{
@@ -180,6 +181,7 @@ struct Host {
     armed: HashSet<u64>,
     waiting_hidden: HashSet<u64>,
     front: Option<String>,
+    watch: reload::Watch,
     follow: Option<routing::Routes>,
     stable_since: u64,
     fullscreen_hint_until: u64,
@@ -234,6 +236,7 @@ impl Host {
             armed: HashSet::new(),
             waiting_hidden: HashSet::new(),
             front: None,
+            watch: Default::default(),
             follow: None,
             stable_since: 0,
             fullscreen_hint_until: 0,
@@ -346,6 +349,9 @@ impl Host {
         }
     }
     fn retire(&mut self, id: u64, state: &str, error: Option<&str>, preserve: bool) {
+        if state != "waiting" {
+            self.watch.ids.remove(&id);
+        }
         self.armed.remove(&id);
         self.waiting_hidden.remove(&id);
         let mut status = json!({});
@@ -381,6 +387,7 @@ impl Host {
             self.lib.active = routes.home;
             self.front = None;
         }
+        self.watch = Default::default();
         self.bridge = None;
         self.hidden_all = false;
         let ids: Vec<_> = self.lib.current().iter().map(|c| c.id).collect();
@@ -508,6 +515,7 @@ impl Host {
             }
             self.captures.clear();
         }
+        self.reload_tick(now);
         let capturing = self.sessions.values().any(|s| s.view.is_some());
         if self.capturing != capturing {
             self.capturing = capturing;
